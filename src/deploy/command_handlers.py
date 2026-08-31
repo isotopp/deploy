@@ -44,16 +44,27 @@ def _pause_before_second_restart(options: CommonOptions) -> None:
         time.sleep(5)
 
 
-def restart_httpd(options: CommonOptions) -> None:
+def restart_httpd(options: CommonOptions, *, force: bool = False) -> list[str]:
     runner = CommandRunner(options.execution)
+    warnings: list[str] = []
     # mod_md may provision a certificate on the first restart cycle and only
     # activate it on the second cycle, so this double restart is intentional.
-    # A short pause avoids a pathological immediate second graceful shutdown on
-    # some hosts.
-    runner.run(["systemctl", "restart", "httpd.service"])
-    _pause_before_second_restart(options)
-    runner.run(["systemctl", "restart", "httpd.service"])
-    runner.run(["systemctl", "--no-pager", "status", "httpd.service"])
+    # Apache is killed before each restart so long-lived connections, such as
+    # WebSockets, cannot delay its graceful shutdown until systemd times out.
+    commands = [
+        ["systemctl", "kill", "--kill-whom=all", "--signal=SIGKILL", "httpd.service"],
+        ["systemctl", "restart", "httpd.service"],
+        ["systemctl", "kill", "--kill-whom=all", "--signal=SIGKILL", "httpd.service"],
+        ["systemctl", "restart", "httpd.service"],
+        ["systemctl", "--no-pager", "status", "httpd.service"],
+    ]
+    for index, command in enumerate(commands):
+        result = runner.run(command, check=not force)
+        if force:
+            warnings.extend(_forced_command_warnings(result))
+        if index == 1:
+            _pause_before_second_restart(options)
+    return warnings
 
 
 def start_httpd(options: CommonOptions) -> None:
@@ -65,24 +76,6 @@ def start_httpd(options: CommonOptions) -> None:
 def stop_httpd(options: CommonOptions) -> None:
     runner = CommandRunner(options.execution)
     runner.run(["systemctl", "stop", "httpd.service"])
-
-
-def restart_httpd_forced(options: CommonOptions) -> list[str]:
-    runner = CommandRunner(options.execution)
-    warnings: list[str] = []
-    commands = [
-        ["systemctl", "restart", "httpd.service"],
-        ["systemctl", "restart", "httpd.service"],
-        ["systemctl", "--no-pager", "status", "httpd.service"],
-    ]
-    first = True
-    for command in commands:
-        result = runner.run(command, check=False)
-        warnings.extend(_forced_command_warnings(result))
-        if first:
-            _pause_before_second_restart(options)
-            first = False
-    return warnings
 
 
 def _forced_command_warnings(result: CommandResult) -> list[str]:
@@ -430,7 +423,7 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
             warnings.extend(_delete_go_site_service(project, options, force=force))
     if force:
         with reporter.step("forced restart httpd") if reporter else _noop_context():
-            warnings.extend(restart_httpd_forced(options))
+            warnings.extend(restart_httpd(options, force=True))
         with reporter.step("forced purge source-backed project") if reporter else _noop_context():
             backup_archive, purge_warnings = purge_source_backed_project(
                 project,
