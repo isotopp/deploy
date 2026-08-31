@@ -405,9 +405,13 @@ def render_status_ip_ranges(external_ip: str, additional_ips: list[str]) -> str:
 
 
 def update_status_ip_restrictions(text: str, external_ip: str, additional_ips: list[str]) -> str:
-    replacement = f"        Require ip {render_status_ip_ranges(external_ip, additional_ips)}"
-    text = re.sub(r'(^\s*Require ip .*$)', replacement, text, count=1, flags=re.MULTILINE)
-    text = re.sub(r'(^\s*Require ip .*$)', replacement, text, count=1, flags=re.MULTILINE)
+    replacement = f"Require ip {render_status_ip_ranges(external_ip, additional_ips)}"
+    for location in ("/server-status", "/server-info"):
+        pattern = (
+            rf'(<Location\s+"{re.escape(location)}">.*?^[ \t]*)'
+            r'Require ip [^\n]*'
+        )
+        text = re.sub(pattern, rf"\1{replacement}", text, count=1, flags=re.DOTALL | re.MULTILINE)
     return text
 
 

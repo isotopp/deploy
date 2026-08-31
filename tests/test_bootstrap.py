@@ -125,7 +125,20 @@ def test_bootstrap_ip_only_includes_additional_ips(tmp_path, monkeypatch) -> Non
     staged_httpd = (
         tmp_path / "stage" / settings.paths.httpd_conf.relative_to(settings.paths.httpd_conf.anchor)
     ).read_text(encoding="utf-8")
-    assert "Require ip 8.8.8.8 1.2.3.4 10.0.0.5 127.0.0.1 192.168.0.0/16" in staged_httpd
+    expected_acl = "Require ip 8.8.8.8 1.2.3.4 10.0.0.5 127.0.0.1 192.168.0.0/16"
+    assert staged_httpd.count(expected_acl) == 2
+    assert (
+        '    <Location "/server-status">\n'
+        "        SetHandler server-status\n"
+        f"        {expected_acl}\n"
+        "    </Location>"
+    ) in staged_httpd
+    assert (
+        '    <Location "/server-info">\n'
+        "        SetHandler server-info\n"
+        f"        {expected_acl}\n"
+        "    </Location>"
+    ) in staged_httpd
 
 
 def test_bootstrap_all_logs_rotation_and_writes_managed_files(tmp_path, monkeypatch) -> None:
