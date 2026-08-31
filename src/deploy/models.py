@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from .errors import ProjectValidationError
 
@@ -101,7 +101,7 @@ def command_name_to_project_type(name: str) -> ProjectType:
         "go_site",
     }:
         raise ProjectValidationError(f"unsupported project type: {name}")
-    return cast(ProjectType, normalized)
+    return normalized
 
 
 def _require_str(record: dict[str, Any], key: str) -> str:
@@ -179,7 +179,7 @@ def _source_type_value(record: dict[str, Any]) -> SourceType:
         return "git"
     if source_type not in {"git", "local_git"}:
         raise ProjectValidationError("invalid field: source_type")
-    return cast(SourceType, source_type)
+    return source_type
 
 
 def project_from_record(record: dict[str, Any], *, name: str | None = None) -> DeployProject:
@@ -270,7 +270,7 @@ def project_from_record(record: dict[str, Any], *, name: str | None = None) -> D
         hostname=hostname,
         upstream_host=upstream_host,
         upstream_port=upstream_port,
-        upstream_scheme=cast(Literal["http", "https"], upstream_scheme),
+        upstream_scheme=upstream_scheme,
     )
 
 
