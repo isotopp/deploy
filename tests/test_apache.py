@@ -1,4 +1,5 @@
 from deploy.apache import render_site_config
+from deploy.apache_bootstrap import macros_conf_content
 from deploy.models import GoSiteProject, ProxyProject, StaticSiteProject, WsgiSiteProject
 
 
@@ -97,3 +98,13 @@ def test_renders_https_proxy_macro_output() -> None:
     expected = 'Use ProxyHttpsVHost unifi.example.org controller.example.org:8443 '
     expected += '"/etc/httpd/ca/unifi.pem"'
     assert expected in render_site_config(project).content
+
+
+
+def test_https_proxy_uses_the_upstream_host_for_certificate_verification() -> None:
+    macros = macros_conf_content()
+    https = macros.split("<Macro ProxyHttpsVHost ", 1)[1].split("</Macro>", 1)[0]
+
+    assert "ProxyPreserveHost Off" in https
+    assert "SSLProxyCheckPeerName on" in https
+    assert "SSLProxyVerify require" in https

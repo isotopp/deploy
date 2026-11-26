@@ -192,7 +192,9 @@ HTTPD_LOGROTATE_CONTENT = """# Note that logs are not compressed unless "compres
 """
 
 
-def proxy_macro(signature: str, upstream: str, *, tls: str = "") -> str:
+def proxy_macro(
+    signature: str, upstream: str, *, tls: str = "", preserve_host: bool = True
+) -> str:
     return f"""<Macro {signature}>
     <VirtualHost *:80>
         ServerName $host
@@ -213,7 +215,7 @@ def proxy_macro(signature: str, upstream: str, *, tls: str = "") -> str:
         CustomLog /var/log/httpd/access-$host.log combined
 
         SSLEngine on
-{tls}        ProxyPreserveHost On
+{tls}        ProxyPreserveHost {"On" if preserve_host else "Off"}
 
         ProxyPass "/" "{upstream}/" nocanon upgrade=websocket
         ProxyPassReverse "/" "{upstream}/"
@@ -240,7 +242,13 @@ def proxy_macros_content() -> str:
         [
             proxy_macro("ProxyVHost $host $toport", "http://127.0.0.1:$toport"),
             proxy_macro("ProxyHttpVHost $host $upstream", "http://$upstream"),
-            proxy_macro("ProxyHttpsVHost $host $upstream $ca_file", "https://$upstream", tls=tls),
+            # mod_proxy uses the backend name for TLS SNI when host preservation is off.
+            proxy_macro(
+                "ProxyHttpsVHost $host $upstream $ca_file",
+                "https://$upstream",
+                tls=tls,
+                preserve_host=False,
+            ),
         ]
     )
 

@@ -85,7 +85,7 @@ Generated Apache shape:
 Use ProxyVHost grafana.snackbag.net 3000
 ```
 
-Use `--upstream-host` for a backend on another address. For HTTPS, pass `--upstream-scheme https` and use an upstream host name that matches the certificate. For a private CA or a self-signed backend certificate, pass `--upstream-ca-file /path/to/ca.pem`. HTTPS uses the RPM system CA bundle when that option is omitted. Use `custom` for applications that need path rewrites or multiple upstreams.
+Use `--upstream-host` for a backend on another address. For HTTPS, pass `--upstream-scheme https` and use an upstream host name that matches the certificate. The HTTP Host header and TLS SNI use the upstream name for HTTPS. The public request host is forwarded in `X-Forwarded-Host`. For a private CA or a self-signed backend certificate, pass `--upstream-ca-file /path/to/ca.pem`. HTTPS uses the RPM system CA bundle when that option is omitted. Use `custom` for applications that need path rewrites or multiple upstreams.
 
 ## Custom
 
