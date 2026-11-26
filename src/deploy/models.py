@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass
+from ipaddress import IPv6Address
 from pathlib import Path
 from typing import Any, Literal
 
@@ -55,6 +57,31 @@ class ProxyProject(BaseProject):
     upstream_host: str
     upstream_port: int
     upstream_scheme: Literal["http", "https"] = "http"
+
+    upstream_ca_file: str | None = None
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", self.upstream_host):
+            try:
+                IPv6Address(self.upstream_host.strip("[]"))
+            except ValueError as exc:
+                raise ProjectValidationError("invalid field: upstream_host") from exc
+            if "%" in self.upstream_host:
+                raise ProjectValidationError("invalid field: upstream_host")
+        if isinstance(self.upstream_port, bool) or not 1 <= self.upstream_port <= 65535:
+            raise ProjectValidationError("invalid field: upstream_port")
+        if self.upstream_ca_file is not None and (
+            self.upstream_scheme != "https"
+            or not re.fullmatch(r"/[A-Za-z0-9_./+-]+", self.upstream_ca_file)
+        ):
+            raise ProjectValidationError("invalid field: upstream_ca_file")
+
+    @property
+    def upstream_address(self) -> str:
+        host = self.upstream_host
+        if ":" in host:
+            host = f"[{host.strip('[]')}]"
+        return f"{host}:{self.upstream_port}"
 
 
 @dataclass(frozen=True)
@@ -271,6 +298,7 @@ def project_from_record(record: dict[str, Any], *, name: str | None = None) -> D
         upstream_host=upstream_host,
         upstream_port=upstream_port,
         upstream_scheme=upstream_scheme,
+        upstream_ca_file=_optional_str(record, "upstream_ca_file"),
     )
 
 

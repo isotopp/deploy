@@ -150,6 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
     proxy_parser.add_argument("--upstream-host", default="127.0.0.1")
     proxy_parser.add_argument("--upstream-port", "--port", type=int, required=True)
     proxy_parser.add_argument("--upstream-scheme", choices=("http", "https"), default="http")
+    proxy_parser.add_argument("--upstream-ca-file", help="CA bundle on the Apache host")
 
     custom_parser = create_subparsers.add_parser(
         "custom",
@@ -361,6 +362,7 @@ def build_project_from_args(args: argparse.Namespace) -> DeployProject:
         upstream_host=args.upstream_host,
         upstream_port=args.upstream_port,
         upstream_scheme=args.upstream_scheme,
+        upstream_ca_file=args.upstream_ca_file,
     )
 
 

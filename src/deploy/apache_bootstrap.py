@@ -192,6 +192,59 @@ HTTPD_LOGROTATE_CONTENT = """# Note that logs are not compressed unless "compres
 """
 
 
+def proxy_macro(signature: str, upstream: str, *, tls: str = "") -> str:
+    return f"""<Macro {signature}>
+    <VirtualHost *:80>
+        ServerName $host
+        ServerAdmin kristian.koehntopp@gmail.com
+
+        ErrorLog /var/log/httpd/error-$host.log
+        CustomLog /var/log/httpd/access-$host.log combined
+
+        RewriteEngine On
+        RewriteRule ^(.*)$ https://%{{HTTP_HOST}}$1 [R=301,L]
+    </VirtualHost>
+
+    <VirtualHost *:443>
+        ServerName $host
+        ServerAdmin kristian.koehntopp@gmail.com
+
+        ErrorLog /var/log/httpd/error-$host.log
+        CustomLog /var/log/httpd/access-$host.log combined
+
+        SSLEngine on
+{tls}        ProxyPreserveHost On
+
+        ProxyPass "/" "{upstream}/" nocanon upgrade=websocket
+        ProxyPassReverse "/" "{upstream}/"
+
+        RequestHeader set X-Forwarded-Proto %{{REQUEST_SCHEME}}s
+        RequestHeader set X-Forwarded-For %{{REMOTE_ADDR}}s
+        RequestHeader set X-Real-IP %{{REMOTE_ADDR}}s
+        AllowEncodedSlashes NoDecode
+
+        Timeout 600
+        ProxyTimeout 600
+    </VirtualHost>
+</Macro>"""
+
+
+def proxy_macros_content() -> str:
+    tls = (
+        "        SSLProxyEngine on\n"
+        "        SSLProxyVerify require\n"
+        "        SSLProxyCheckPeerName on\n"
+        '        SSLProxyCACertificateFile "$ca_file"\n'
+    )
+    return "\n\n".join(
+        [
+            proxy_macro("ProxyVHost $host $toport", "http://127.0.0.1:$toport"),
+            proxy_macro("ProxyHttpVHost $host $upstream", "http://$upstream"),
+            proxy_macro("ProxyHttpsVHost $host $upstream $ca_file", "https://$upstream", tls=tls),
+        ]
+    )
+
+
 def macros_conf_content() -> str:
     return """<Macro VHost $host>
     <VirtualHost *:80>
@@ -265,46 +318,7 @@ def macros_conf_content() -> str:
     </VirtualHost>
 </Macro>
 
-<Macro ProxyVHost $host $toport>
-    <VirtualHost *:80>
-        ServerName $host
-        ServerAdmin kristian.koehntopp@gmail.com
-
-        ErrorLog /var/log/httpd/error-$host.log
-        CustomLog /var/log/httpd/access-$host.log combined
-
-        RewriteEngine On
-        RewriteRule ^(.*)$ https://%{HTTP_HOST}$1 [R=301,L]
-    </VirtualHost>
-
-    <VirtualHost *:443>
-        ServerName $host
-        ServerAdmin kristian.koehntopp@gmail.com
-
-        ErrorLog /var/log/httpd/error-$host.log
-        CustomLog /var/log/httpd/access-$host.log combined
-
-        SSLEngine on
-        ProxyPreserveHost On
-
-\t# http proxy
-        ProxyPass "/" "http://127.0.0.1:$toport/" nocanon
-        ProxyPassReverse "/" "http://127.0.0.1:$toport/"
-
-\t# Websockets Proxy
-\tProxyPass "/ws/" "ws://127.0.0.1:$toport/ws/"
-\tProxyPassReverse "/ws/" "ws://127.0.0.1:$toport/ws/"
-
-        RequestHeader set X-Forwarded-Proto %{REQUEST_SCHEME}s
-        RequestHeader set X-Forwarded-For %{REMOTE_ADDR}s
-        RequestHeader set X-Real-IP %{REMOTE_ADDR}s
-        AllowEncodedSlashes NoDecode
-
-\t# Timeout Settings
-\tTimeout 600
-\tProxyTimeout 600
-    </VirtualHost>
-</Macro>
+""" + proxy_macros_content() + """
 
 <Macro PyApp $host $title $appdir $unixuser $unixgroup>
     <VirtualHost *:80>

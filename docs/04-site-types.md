@@ -69,7 +69,7 @@ Use RedirectVHost snackbag.net www.snackbag.net
 
 ## Proxy
 
-`proxy` is the simple legacy reverse-proxy type.
+`proxy` forwards all paths to one HTTP or HTTPS backend, including WebSocket upgrades. It requires Apache 2.4.47 or later. Refresh the shared macros with `deploy bootstrap-apache` when upgrading an existing installation.
 
 Example:
 
@@ -85,7 +85,7 @@ Generated Apache shape:
 Use ProxyVHost grafana.snackbag.net 3000
 ```
 
-This is the narrow simple model. Complex proxy sites are usually better handled as `custom` until they have a richer typed representation.
+Use `--upstream-host` for a backend on another address. For HTTPS, pass `--upstream-scheme https` and use an upstream host name that matches the certificate. For a private CA or a self-signed backend certificate, pass `--upstream-ca-file /path/to/ca.pem`. HTTPS uses the RPM system CA bundle when that option is omitted. Use `custom` for applications that need path rewrites or multiple upstreams.
 
 ## Custom
 

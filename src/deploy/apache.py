@@ -61,16 +61,14 @@ def _render_site_body(project: DeployProject, *, fragment_content: str | None = 
             "# vim: syntax=apache ts=4 sw=4 sts=4 sr noet\n"
         )
     if isinstance(project, ProxyProject):
-        if project.upstream_host == "127.0.0.1" and project.upstream_scheme == "http":
-            return (
-                f"\nUse ProxyVHost {project.hostname} {project.upstream_port}\n"
-                "# vim: syntax=apache ts=4 sw=4 sts=4 sr noet\n"
-            )
-        return (
-            f"\n# custom proxy preview for {project.hostname}\n"
-            f"# upstream: {project.upstream_scheme}://{project.upstream_host}:{project.upstream_port}\n"
-            "# vim: syntax=apache ts=4 sw=4 sts=4 sr noet\n"
-        )
+        if project.upstream_scheme == "https":
+            ca_file = project.upstream_ca_file or "/etc/pki/tls/certs/ca-bundle.crt"
+            macro = f'ProxyHttpsVHost {project.hostname} {project.upstream_address} "{ca_file}"'
+        elif project.upstream_host == "127.0.0.1":
+            macro = f"ProxyVHost {project.hostname} {project.upstream_port}"
+        else:
+            macro = f"ProxyHttpVHost {project.hostname} {project.upstream_address}"
+        return f"\nUse {macro}\n# vim: syntax=apache ts=4 sw=4 sts=4 sr noet\n"
     if isinstance(project, GoSiteProject):
         return (
             f"\nUse ProxyVHost {project.hostname} {project.upstream_port}\n"
