@@ -146,9 +146,11 @@ the program has to accept this.
   does what the default mode does.
 - Plain `deploy bootstrap-apache` leaves the list alone.
 - `deploy` refuses very large networks: more than `/8` for IPv4 or `/16` for IPv6.
-- The list is the line `Define server-status-addresses` in `httpd.conf`. If you have changed
-  that part of the file, `deploy` may not recognize it. It then changes nothing and says
-  which line to write by hand.
+- The list is the line `Define server-status-addresses` in `httpd.conf`. If there is none, as
+  in Fedora's own file, `deploy` adds it above the line `IncludeOptional conf.d/*.conf` and
+  changes nothing else. This works whether or not you ever used `--all`.
+- If the file has other settings for the status page, or the line twice, `deploy` cannot know
+  what you want. It then changes nothing and says what to correct by hand.
 
 **The limit of "only this server":** every user and every program on the server can read the
 page, also a site that was broken into. If another web server or a tunnel on the same machine

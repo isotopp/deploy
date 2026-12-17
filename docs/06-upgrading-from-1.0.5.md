@@ -705,7 +705,8 @@ for a private key, `chmod 700` for the home of a person.
 - **Options of `bootstrap-apache`**, from version 2.0.0: `--all` adds the external IP address
   only together with `--ip`. `--additional-ip` without `--ip` now takes effect. Addresses
   that are not valid, and very large networks, stop the command with exit status 1. So does an
-  `httpd.conf` without the lines that `deploy` wrote, where `--ip` used to do nothing.
+  `httpd.conf` with other settings for the status page, where `--ip` used to do nothing. If the
+  file has no such settings, `--ip` and `--additional-ip` add the line.
 - **`export` into the same directory again**, from version 2.0.0: it stops with exit status 1
   if a file exists. Add `--overwrite` to replace the files, as before. It does not replace
   symbolic links. If your script wants a link, export elsewhere and copy the files.
