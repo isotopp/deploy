@@ -118,7 +118,7 @@ deploy start wiki
 
 ## Stop
 
-`stop <name>` stops Apache.
+`stop <name>` stops Apache, and with it every site on the server.
 
 For `go` sites it also stops the service.
 
@@ -273,8 +273,8 @@ deploy logs wiki
 
 For deploy-managed source-backed sites it may also:
 
-- archive the home directory to `/home/<user>.tgz`
-- remove the Unix user
+- archive the home directory to `/home/<user>.tgz`, **without the checkout**
+- remove the Unix user and the home directory, including the checkout
 
 This only happens when the project is marked as managing that user and the GECOS safety check matches.
 
