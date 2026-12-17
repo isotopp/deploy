@@ -40,26 +40,35 @@ uv tool install --reinstall .
 deploy version
 ```
 
-The last command must print `1.1.0`. If it prints something else, `deploy` was installed
-in another way or for another user. `command -v deploy` shows which one you are running.
+The last command must print `1.1.0` or a higher version. If it prints something else,
+`deploy` was installed in another way or for another user. `command -v deploy` shows which one you are running.
 If Git complains about "dubious ownership", another user owns the directory. Run `git pull`
 as that user.
 
 ## Step 2: Hide Private Files
 
 The rules for Apache are in a file that `deploy` writes only when you ask for it. First
-look at what will change:
+look at what will change.
+
+From version 2.0.0 on, `deploy` needs your email address here once. Write your real address
+instead of `you@example.net` in all commands. Version 1.1.0 does not know this option: leave
+out `--admin-email you@example.net` there.
 
 ```sh
-deploy --configtest /root/upgrade bootstrap-apache
+deploy --configtest /root/upgrade bootstrap-apache --admin-email you@example.net
 diff -u /etc/httpd/conf.d/macros.conf /root/upgrade/etc/httpd/conf.d/macros.conf
 ```
 
 Lines with `-` go away and lines with `+` are new. If you see lines with `-` that you
-wrote yourself, save them. `deploy` replaces the whole file. Then apply the change:
+wrote yourself, save them. `deploy` replaces the whole file.
+
+The command also prints a link to the terms of Let's Encrypt, which issues your
+certificates. By running it without `--configtest`, you accept them.
+[Your Email Address](01-installation-and-bootstrap.md#your-email-address) explains both.
+Then apply the change:
 
 ```sh
-deploy bootstrap-apache
+deploy bootstrap-apache --admin-email you@example.net
 apachectl configtest
 ```
 
@@ -84,6 +93,26 @@ curl -sI https://www.example.net/
 The first line of the answer must contain `403` for the first two, also if the site has no
 such file. The last one must work as before. Some other addresses may now answer 403 too,
 such as directory listings. [What Works Differently](#what-works-differently) explains why.
+
+### Replace The Old Address
+
+Earlier versions wrote the address of the author of `deploy` into `macros.conf`. Version
+2.0.0 replaces it. If you ever used `deploy bootstrap-apache --all`, that address is also in
+`httpd.conf`, and your certificates were requested with it. Version 2.0.0 gives Let's
+Encrypt your address instead, but does not change `httpd.conf`, because you may have edited
+that file. It prints a warning. This command shows the line:
+
+```sh
+grep -n '^ServerAdmin' /etc/httpd/conf/httpd.conf
+```
+
+If the address is not yours, and not `root@localhost`, replace it:
+
+```sh
+sed -i 's/^ServerAdmin .*/ServerAdmin you@example.net/' /etc/httpd/conf/httpd.conf
+apachectl configtest
+systemctl restart httpd
+```
 
 ### Sites With Their Own Apache Configuration
 
@@ -398,6 +427,19 @@ for a private key, `chmod 700` for the home of a person.
 - **Passwords and tokens in source addresses**, from version 2.0.0: `create`, `adopt`,
   `import` and `export` refuse them with exit status 1. The output of `--json` has `<hidden>`
   in their place, so a script cannot copy `source` from it.
+- **`bootstrap-apache` needs `--admin-email` once**, from version 2.0.0 on. Without a stored
+  address it stops with exit status 1 and changes nothing. It never asks a question. A run
+  with `--configtest` stores the address below its prefix only. So a script that only uses
+  `--configtest` and copies the files itself, for example with Ansible, must give the option
+  every time:
+
+  ```sh
+  deploy --configtest /root/stage bootstrap-apache --admin-email you@example.net
+  ```
+
+  Or run `deploy bootstrap-apache --admin-email` once on the server itself. Plain
+  `bootstrap-apache` writes no new file below `/etc/httpd`. It still leaves `httpd.conf`
+  alone if that includes `conf.sites.d/*.conf`.
 - **`import` of a `custom` project** needs `--accept-fragment`. Without it, a script stops
   with exit status 1 and nothing is changed. The option accepts whatever is in the file, so
   use it only for files that nobody else can change.
@@ -409,7 +451,7 @@ for a private key, `chmod 700` for the home of a person.
 - **`adopt`** fails for accounts outside the range `UID_MIN` to `UID_MAX` in
   `/etc/login.defs`. `--dry-run` and `--configtest` refuse only `root` and `apache`.
 - **`bootstrap-apache`** still does not check the configuration or restart Apache. A script
-  must do both, or the new rules have no effect:
+  must do both, or the new rules have no effect. With the address already stored:
 
   ```sh
   deploy bootstrap-apache && apachectl configtest && systemctl restart httpd

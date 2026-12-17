@@ -272,6 +272,12 @@ def build_parser() -> argparse.ArgumentParser:
         dest="additional_ips",
         help="additional IP address to include in the status/info ACLs; may be repeated",
     )
+    bootstrap_parser.add_argument(
+        "--admin-email",
+        metavar="ADDRESS",
+        help="email address of the person who runs this server; required the first time, "
+        "then remembered in /etc/deploy/config.json",
+    )
 
     return parser
 
@@ -727,6 +733,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.bootstrap_ip_only,
             options,
             additional_ips=args.additional_ips,
+            admin_email=args.admin_email,
         )
         if options.execution.reporter is not None:
             options.execution.reporter.print_summary()

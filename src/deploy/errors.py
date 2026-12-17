@@ -16,6 +16,10 @@ class ProjectValidationError(DeployError):
     """Raised when a project definition is invalid."""
 
 
+class SettingsError(DeployError):
+    """Raised when the settings of this server are missing or cannot be used."""
+
+
 class CommandExecutionError(DeployError):
     """Raised when a subprocess command fails."""
 

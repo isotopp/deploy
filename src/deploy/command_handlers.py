@@ -10,7 +10,7 @@ from .apache_bootstrap import run_bootstrap
 from .apache_state import write_apache_state, write_tls_state_excluding
 from .command_common import CommonOptions, prepare_project_for_adopt, prepare_project_for_create
 from .credentials import hide_credentials
-from .errors import ProjectNotFoundError, ProjectValidationError
+from .errors import ProjectNotFoundError, ProjectValidationError, SettingsError
 from .fs import FileSystem
 from .gitops import build_update_plan, local_git_source
 from .models import CustomProject, DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
@@ -708,20 +708,40 @@ class _noop_context:
         return False
 
 
+CERTIFICATE_TERMS = """\
+Certificates come from Let's Encrypt. The configuration accepts its Subscriber Agreement
+in your name (MDCertificateAgreement in ssldomain.conf). By running
+`deploy bootstrap-apache`, you accept this agreement. Read it here:
+https://letsencrypt.org/repository/
+If you do not accept it, do not restart Apache."""
+
+
 def bootstrap_apache(
     mode_all: bool,
     mode_ip_only: bool,
     options: CommonOptions,
     *,
     additional_ips: list[str],
+    admin_email: str | None,
 ) -> int:
-    result = run_bootstrap(
-        settings=DeploySettings(),
-        context=options.execution,
-        mode_all=mode_all,
-        mode_ip_only=mode_ip_only,
-        additional_ips=additional_ips,
-    )
+    try:
+        result = run_bootstrap(
+            settings=DeploySettings(),
+            context=options.execution,
+            mode_all=mode_all,
+            mode_ip_only=mode_ip_only,
+            admin_email=admin_email,
+            additional_ips=additional_ips,
+        )
+    except (ProjectValidationError, SettingsError) as exc:
+        # Everybody who upgrades meets this error, so it must not look like a crash.
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    # A question here could block a script forever, so this only informs.
+    if result.first_run:
+        print(CERTIFICATE_TERMS, file=sys.stderr)
+    for warning in result.warnings:
+        print(f"warning: {warning}", file=sys.stderr)
     if options.json_output:
         print(
             dump_json(
@@ -733,6 +753,8 @@ def bootstrap_apache(
                     "additional_ips": additional_ips,
                     "written": result.written,
                     "external_ip": result.external_ip,
+                    "admin_email": result.admin_email,
+                    "warnings": result.warnings,
                     "command_log": options.execution.command_log_path(),
                 }
             )
@@ -742,6 +764,7 @@ def bootstrap_apache(
     print(f"mode: {options.execution.mode.value}")
     print(f"bootstrap_all: {mode_all}")
     print(f"bootstrap_ip_only: {mode_ip_only}")
+    print(f"admin_email: {result.admin_email}")
     if additional_ips:
         print(f"additional_ips: {', '.join(additional_ips)}")
     if result.external_ip is not None:
