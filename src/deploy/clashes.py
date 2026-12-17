@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from ipaddress import ip_address
 from pathlib import Path
 
@@ -37,14 +37,33 @@ class Site:
 
 
 @dataclass(frozen=True)
+class Owner:
+    """A project or a file that has something already."""
+
+    identity: str
+    description: str
+    advice: str  # How to make it give that up.
+
+
+@dataclass(frozen=True)
+class Claim:
+    """Something that a project wants and somebody else has."""
+
+    owner: str  # The identity of the owner.
+    what: str
+
+
+@dataclass(frozen=True)
 class Clash:
-    key: tuple[str, str, bool]
+    claim: Claim
     problem: str
     advice: str
     # Otherwise the sites can work side by side, and a new one gets a warning.
     refused: bool = True
     # What goes wrong if both sites exist already. Empty if both work.
     damage: str = ""
+    # The project would replace the Apache file of the other one.
+    overwrites: bool = False
 
 
 def names_in_config(text: str) -> frozenset[str]:
@@ -130,12 +149,13 @@ def check_changed_site(
         return _refuse(project, clashes, "import")
     old_fragment = _load_fragment(_store(options), project.name)
     known = {
-        clash.key for clash in _find_clashes(existing, options, old_fragment, own_file=own_file)
+        (clash.claim, clash.overwrites)
+        for clash in _find_clashes(existing, options, old_fragment, own_file=own_file)
     }
-    warnings = _refuse(project, [clash for clash in clashes if clash.key not in known], "import")
+    new = [clash for clash in clashes if (clash.claim, clash.overwrites) not in known]
     return [
-        *warnings,
-        *(_existing_warning(clash) for clash in clashes if clash.key in known and clash.damage),
+        *_refuse(project, new, "import"),
+        *(_existing_warning(clash) for clash in clashes if clash not in new and clash.damage),
     ]
 
 
@@ -338,7 +358,7 @@ def _find_clashes(
         clashes += _hostname_clashes(mine, other.names, other.hostname, _owner(other, options))
         clashes += _port_clashes(mine, other, options)
 
-    seen = {clash.key[:2] for clash in clashes}
+    seen = {clash.claim for clash in clashes}
     unreadable = [other.name for other in others if other.hostname is None]
     # Below a --configtest prefix, all files belong to records there, which were compared above.
     for path in sorted(options.apache_sites_dir.glob("*.conf")):
@@ -348,35 +368,38 @@ def _find_clashes(
         names = names_in_config(_read(path) or "") | {stem.lower()}
         other = next((other for other in others if other.hostname == stem), None)
         if other is not None:
-            name, _, advice = _owner(other, options)
-            owner = (name, f"{name}, in {path}", advice)
+            owner = _owner(other, options)
+            owner = replace(owner, description=f"{owner.identity}, in {path}")
         else:
             owner = _file_owner(path, unreadable, options)
         clashes += [
             clash
             for clash in _hostname_clashes(mine, names, stem, owner)
-            if clash.key[:2] not in seen
+            if clash.claim not in seen
         ]
     return clashes
 
 
-def _owner(other: Site, options: CommonOptions) -> tuple[str, str, str]:
-    """Return an identity, a description and the next step for the owner of something."""
+def _owner(other: Site, options: CommonOptions) -> Owner:
     name = f"project {other.name}"
     if other.project is not None:
-        return name, name, f"or remove that project first with 'deploy delete {other.name}'"
+        return Owner(
+            name, name, f"or remove that project first with 'deploy delete {other.name}'"
+        )
     record = options.project_dir / other.name
-    return name, f"{name}, whose record is invalid", f"or correct or remove {record} first"
+    return Owner(
+        name, f"{name}, whose record is invalid", f"or correct or remove {record} first"
+    )
 
 
-def _file_owner(path: Path, unreadable: list[str], options: CommonOptions) -> tuple[str, str, str]:
+def _file_owner(path: Path, unreadable: list[str], options: CommonOptions) -> Owner:
     description = f"{path}, which belongs to no project"
     if unreadable:
         description = (
             f"{path}, which belongs to no project that deploy can read. These records in "
             f"{options.project_dir} have no readable host name: {', '.join(unreadable)}"
         )
-    return (
+    return Owner(
         str(path),
         description,
         "or look at that file. Somebody wrote it by hand, or an earlier site left it behind. If "
@@ -386,19 +409,19 @@ def _file_owner(path: Path, unreadable: list[str], options: CommonOptions) -> tu
 
 
 def _hostname_clashes(
-    mine: Site, names: frozenset[str], file_stem: str | None, owner: tuple[str, str, str]
+    mine: Site, names: frozenset[str], file_stem: str | None, owner: Owner
 ) -> list[Clash]:
-    identity, description, advice = owner
     clashes: list[Clash] = []
     for name in sorted(mine.names & names):
         # On most file systems, files whose names differ only in case are two files.
         overwrites = file_stem == mine.hostname and name == (file_stem or "").lower()
         clashes.append(
             Clash(
-                (identity, name, overwrites),
-                f"the host name {name} is already used by {description}",
-                f"Choose another host name, {advice}.",
+                Claim(owner.identity, name),
+                f"the host name {name} is already used by {owner.description}",
+                f"Choose another host name, {owner.advice}.",
                 damage="Visitors of this name reach only one of the two sites",
+                overwrites=overwrites,
             )
         )
     if clashes:
@@ -410,9 +433,10 @@ def _hostname_clashes(
         if _matches_wildcard(pattern, name):
             return [
                 Clash(
-                    (identity, f"{pattern} {name}", False),
-                    f"{pattern} and {name} overlap, and one of them is used by {description}. "
-                    "Apache serves the one whose file name comes first in the alphabet",
+                    Claim(owner.identity, f"{pattern} {name}"),
+                    f"{pattern} and {name} overlap, and one of them is used by "
+                    f"{owner.description}. Apache serves the one whose file name comes first in "
+                    "the alphabet",
                     "",
                     refused=False,
                 )
@@ -430,13 +454,13 @@ def _matches_wildcard(pattern: str, name: str) -> bool:
 def _port_clashes(mine: Site, other: Site, options: CommonOptions) -> list[Clash]:
     if mine.port is None or mine.port != other.port:
         return []
-    identity, description, advice = _owner(other, options)
-    key = (identity, f"port {mine.port}", False)
-    problem = f"port {mine.port} on this server is already used by {description}"
+    owner = _owner(other, options)
+    claim = Claim(owner.identity, f"port {mine.port}")
+    problem = f"port {mine.port} on this server is already used by {owner.description}"
     if not mine.is_go and not other.is_go:
         return [
             Clash(
-                key,
+                claim,
                 f"{problem}. Both host names show the same application",
                 "",
                 refused=False,
@@ -444,14 +468,14 @@ def _port_clashes(mine: Site, other: Site, options: CommonOptions) -> list[Clash
         ]
     if mine.is_go:
         # A service needs its port for itself.
-        advice = f"Choose another port, {advice}."
+        advice = f"Choose another port, {owner.advice}."
     else:
         advice = (
-            f"Choose the port of your own application, {advice}. To give the Go site a second "
-            f"host name, use 'deploy create redirect' with --to-hostname {other.hostname}."
+            f"Choose the port of your own application, {owner.advice}. To give the Go site a "
+            f"second host name, use 'deploy create redirect' with --to-hostname {other.hostname}."
         )
     damage = "Only one of the two services can run" if mine.is_go and other.is_go else ""
-    return [Clash(key, problem, advice, damage=damage)]
+    return [Clash(claim, problem, advice, damage=damage)]
 
 
 def _account_clashes(project: DeployProject, options: CommonOptions) -> list[Clash]:
@@ -460,7 +484,7 @@ def _account_clashes(project: DeployProject, options: CommonOptions) -> list[Cla
         return []
     return [
         Clash(
-            (f"project {other}", "account", False),
+            Claim(f"project {other}", "account"),
             f"project {other} already uses this account or home directory",
             "Choose another --username and --home. To add a second site to an existing account, "
             "use 'deploy adopt'.",
