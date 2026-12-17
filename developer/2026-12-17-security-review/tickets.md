@@ -78,8 +78,8 @@ flowchart TB
   classDef inflight fill:#f5b942,stroke:#7d4e00,color:#000000,stroke-width:4px
   classDef todo fill:#cf222e,stroke:#82071e,color:#ffffff,stroke-width:2px,stroke-dasharray:6 4
   class T01,T02,T03,T04,T05,T06,T07,T08,T09,T10,T11,T12,T14,T16,T17,T19,T20,T22,T23,T24 done
-  class T13 inflight
-  class T15,T21 todo
+  class T13,T15 inflight
+  class T21 todo
 ```
 
 🟢 done · 🔶 in flight · 🟥 not done
@@ -100,7 +100,7 @@ flowchart TB
 | 🟢 [T-12: Protect system services](#t-12) | [T-05](#t-05) | `22ca659` |
 | 🔶 [T-13: Make backups private and complete](#t-13) | none | |
 | 🟢 [T-14: Make export predictable](#t-14) | none | `de6e794` |
-| 🟥 [T-15: Check configuration before going live](#t-15) | none | |
+| 🔶 [T-15: Check configuration before going live](#t-15) | none | |
 | 🟢 [T-16: Use the operator's email address](#t-16) | [T-02](#t-02) | `465292b` |
 | 🟢 [T-17: Restrict the server status page](#t-17) | [T-02](#t-02) | `55da19c` |
 | 🟢 [T-19: Confine Go services](#t-19) | [T-01](#t-01), [T-12](#t-12) | `1505fcd` |
