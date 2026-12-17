@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import select
-import signal
 import subprocess
 import sys
 import threading
@@ -17,6 +16,7 @@ from .credentials import HIDDEN, hide_credentials
 from .errors import CommandExecutionError, MissingProgramError, OutputLimitError
 from .output import escape_controls
 from .runtime import ExecutionContext, RunMode, shell_join
+from .signals import ignore_ctrl_c
 
 FOLLOW_POLL_SECONDS = 0.1
 FOLLOW_STOP_SECONDS = 2.0
@@ -39,6 +39,12 @@ class CommandResult:
     returncode: int
     # Set only when the command really ran and its output was captured.
     stdout: str | None = None
+
+    def forced_warnings(self) -> list[str]:
+        """Report a failed command that --force went on after."""
+        if self.returncode == 0:
+            return []
+        return [f"forced cleanup command failed ({self.returncode}): {shell_join(self.argv)}"]
 
 
 @dataclass(frozen=True)
@@ -339,8 +345,7 @@ def _run_limited(
 
 def _stop_processes(processes: Sequence[subprocess.Popen[bytes]]) -> None:
     # A second Ctrl-C must not interrupt the cleanup and leave a process behind.
-    previous_handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
-    try:
+    with ignore_ctrl_c():
         for process in processes:
             process.terminate()
         deadline = time.monotonic() + FOLLOW_STOP_SECONDS
@@ -350,5 +355,3 @@ def _stop_processes(processes: Sequence[subprocess.Popen[bytes]]) -> None:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
-    finally:
-        signal.signal(signal.SIGINT, previous_handler)

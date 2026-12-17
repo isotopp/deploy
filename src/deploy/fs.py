@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import errno
+import os
+import stat
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -19,6 +21,22 @@ def read_text(path: Path) -> str:
         raise FileContentError(
             f"{path} is not UTF-8 text. Save it again as UTF-8, or replace it with a good copy."
         ) from exc
+
+
+def read_untrusted(path: Path | str, max_size: int, *, dir_fd: int | None = None) -> bytes:
+    """Read a regular file at a place where somebody else may have put anything.
+
+    Raise OSError for everything else, such as a link, and for a file above `max_size`.
+    """
+    # Without O_NONBLOCK, a pipe at this path would block forever.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    with open(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        content = handle.read(max_size + 1)
+    if len(content) > max_size:
+        raise OSError(errno.EFBIG, "too large", str(path))
+    return content
 
 
 @contextmanager

@@ -20,7 +20,6 @@ import os
 import re
 import socket
 import ssl
-import stat
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -28,6 +27,7 @@ from email.utils import parsedate_to_datetime
 from enum import Enum
 from pathlib import Path
 
+from .fs import read_untrusted
 from .output import printable
 
 STORE = Path("/var/lib/httpd/md")
@@ -285,17 +285,9 @@ class CertificateWatch:
     def _read(self, part: str, name: str) -> bytes:
         directory = self._open_directory(part)
         try:
-            # Without O_NONBLOCK, a pipe at this path would block forever.
-            file = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            return read_untrusted(name, MAX_FILE_SIZE, dir_fd=directory)
         finally:
             os.close(directory)
-        with open(file, "rb") as handle:
-            if not stat.S_ISREG(os.fstat(file).st_mode):
-                raise ValueError(f"{name} is not a regular file")
-            content = handle.read(MAX_FILE_SIZE + 1)
-        if len(content) > MAX_FILE_SIZE:
-            raise ValueError(f"{name} is too large")
-        return content
 
 
 def _names_in(record: dict[str, object]) -> set[str]:

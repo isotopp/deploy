@@ -67,3 +67,16 @@ class SignalGuard:
     def raise_held(self) -> None:
         if self._held is not None:
             raise Interruption(self._held)
+
+
+@contextmanager
+def ignore_ctrl_c() -> Generator[None]:
+    """Let a short cleanup finish."""
+    if threading.current_thread() is not threading.main_thread():
+        yield  # Python allows handlers only there.
+        return
+    previous_handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous_handler)

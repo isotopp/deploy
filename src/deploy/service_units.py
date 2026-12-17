@@ -8,13 +8,13 @@ from __future__ import annotations
 
 import os
 import re
-import stat
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
 from .command_common import CommonOptions
 from .errors import ServiceUnitError
+from .fs import read_untrusted
 from .models import GoSiteProject
 from .project_store import ProjectStore
 from .settings import DeploySettings
@@ -303,16 +303,6 @@ def _unit_with_alias(name: str) -> Path | None:
 def _read_unit(path: Path) -> str | None:
     """Read an ordinary file. Links, devices and unreadable files give None."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        return read_untrusted(path, MAX_UNIT_SIZE).decode("utf-8", errors="replace")
     except OSError:
         return None
-    try:
-        status = os.fstat(fd)
-        if not stat.S_ISREG(status.st_mode) or status.st_size > MAX_UNIT_SIZE:
-            return None
-        with os.fdopen(os.dup(fd), encoding="utf-8", errors="replace", newline="") as handle:
-            return handle.read()
-    except OSError:
-        return None
-    finally:
-        os.close(fd)

@@ -22,6 +22,7 @@ from pathlib import Path
 from socket import getfqdn
 
 from .credentials import hide_credentials
+from .fs import read_untrusted
 from .output import printable
 from .saved_files import replace_file
 
@@ -356,14 +357,9 @@ def _write_private(path: Path, record: dict[str, object]) -> None:
 
 def _read_file(path: Path) -> bytes | None:
     try:
-        # Without O_NONBLOCK, a pipe at this path would block forever.
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        return read_untrusted(path, MAX_FILE_SIZE)
     except OSError:
         return None
-    with open(fd, "rb") as handle:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None
-        return handle.read(MAX_FILE_SIZE)
 
 
 def _read_record(path: Path) -> dict[str, object] | None:

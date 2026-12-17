@@ -255,7 +255,7 @@ def remove_old_safe_directories(
             ],
             check=not force,
         )  # fmt: skip
-        warnings.extend(_forced_warnings(result, force))
+        warnings.extend(result.forced_warnings())
     return warnings
 
 
@@ -502,12 +502,6 @@ def _warn_about_more_paths(count: int) -> None:
             f"warning: the same is true for {count - MAX_PATHS_SHOWN} more paths",
             file=sys.stderr,
         )
-
-
-def _forced_warnings(result, force: bool) -> list[str]:
-    if not force or result.returncode == 0:
-        return []
-    return [f"forced cleanup command failed ({result.returncode}): {' '.join(result.argv)}"]
 
 
 def managed_user_gecos(hostname: str) -> str:

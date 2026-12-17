@@ -47,7 +47,7 @@ from .models import (
 from .notices import warn
 from .output import escape_controls
 from .project_store import ProjectStore
-from .runner import CommandResult, CommandRunner
+from .runner import CommandRunner
 from .runtime import RunMode, shell_join
 from .service_limits import Confinement, confine_service, plan_confinement, saved_unit_path
 from .service_units import (
@@ -104,12 +104,6 @@ def stop_httpd(options: CommonOptions) -> None:
     CommandRunner(options.execution).run(["systemctl", "stop", "httpd.service"])
 
 
-def _forced_command_warnings(result: CommandResult) -> list[str]:
-    if result.returncode == 0:
-        return []
-    return [f"forced cleanup command failed ({result.returncode}): {' '.join(result.argv)}"]
-
-
 def _build_go_site_binary(project: GoSiteProject, options: CommonOptions) -> None:
     runner = CommandRunner(options.execution)
     runner.run(
@@ -145,7 +139,7 @@ def _stop_go_site_service(
     result = CommandRunner(options.execution).run(
         ["systemctl", "stop", unit.name], check=ours and not force
     )
-    warnings = _forced_command_warnings(result)
+    warnings = result.forced_warnings()
     if not ours:
         warnings.insert(
             0,
@@ -172,7 +166,7 @@ def _delete_go_site_service(
     warnings = []
     if unit.system_path is None:
         result = runner.run(["systemctl", "disable", "--now", unit.name], check=not force)
-        warnings.extend(_forced_command_warnings(result))
+        warnings.extend(result.forced_warnings())
     else:
         # These commands go by name, so they could hit the service of the system.
         warnings.append(uncovered_unit_warning(unit))
@@ -181,7 +175,7 @@ def _delete_go_site_service(
         unit_path.unlink(missing_ok=True)
         saved_unit_path(unit_path).unlink(missing_ok=True)
     result = runner.run(["systemctl", "daemon-reload"], check=not force)
-    warnings.extend(_forced_command_warnings(result))
+    warnings.extend(result.forced_warnings())
     return unit_path, warnings
 
 
