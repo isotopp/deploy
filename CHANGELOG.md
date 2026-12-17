@@ -29,6 +29,9 @@ version, because `bootstrap-apache` needs a new option and some scripts must cha
 
 **For your commands and scripts:**
 
+- **A mistake in Apache's configuration** stops most commands before they change anything, also
+  if the mistake is old. Before, Apache was restarted anyway, and all sites went down. Run
+  `apachectl configtest` before you upgrade.
 - **`bootstrap-apache`** fails until you have given it `--admin-email` once. With `--configtest`,
   it needs the option every time. `--all` looks up the external address only together with `--ip`.
 - **`create` and `adopt`** fail if the project exists, or if another site has the host name or
@@ -40,6 +43,8 @@ version, because `bootstrap-apache` needs a new option and some scripts must cha
   in `/home`.
 - **`--json`** prints errors as JSON too. Check the exit status before you read other fields. The
   output of other programs goes to standard error.
+- **Linked files:** if you made a file of Apache or a project record a symbolic link, `deploy`
+  replaces the link with a normal file.
 - **Root** is needed for all commands that change the server. They stop at once without it.
 - **The service** of a new `go` site is named `deploy-<name>.service`.
 
@@ -47,19 +52,20 @@ The upgrade guide has [the details for scripts](docs/06-upgrading-from-1.0.5.md#
 
 ### Do This When You Upgrade From 1.1.0
 
-1. Run `deploy bootstrap-apache --admin-email you@example.net` with your own address, check
+1. Run `apachectl configtest`. Correct what it names until it prints `Syntax OK`.
+2. Run `deploy bootstrap-apache --admin-email you@example.net` with your own address, check
    the configuration and restart Apache. Most of the new protection needs this.
    See [step 2](docs/06-upgrading-from-1.0.5.md#step-2-hide-private-files).
-2. Run `deploy restart <name>` once for each `go` site.
+3. Run `deploy restart <name>` once for each `go` site.
    See [Go Sites](docs/06-upgrading-from-1.0.5.md#go-sites).
-3. Run `deploy show projects` and read the warnings. They name projects with a password or
+4. Run `deploy show projects` and read the warnings. They name projects with a password or
    token in the address of the repository.
    See [A Token In The Repository Address](docs/06-upgrading-from-1.0.5.md#a-token-in-the-repository-address).
-4. Move old backups, `/home/*.tgz`, to a private place.
+5. Move old backups, `/home/*.tgz`, to a private place.
    See [Old Backups Of Deleted Sites](docs/06-upgrading-from-1.0.5.md#old-backups-of-deleted-sites).
-5. Check whether a `go` site has the name of a system service, such as `sshd`.
+6. Check whether a `go` site has the name of a system service, such as `sshd`.
    See [Go Sites Named Like A System Service](docs/06-upgrading-from-1.0.5.md#go-sites-named-like-a-system-service).
-6. If you want, [limit your existing `go` sites](docs/06-upgrading-from-1.0.5.md#limit-your-go-sites).
+7. If you want, [limit your existing `go` sites](docs/06-upgrading-from-1.0.5.md#limit-your-go-sites).
 
 ### Security Fixes
 
@@ -78,6 +84,10 @@ The upgrade guide has [the details for scripts](docs/06-upgrading-from-1.0.5.md#
 
 ### Better
 
+- **One bad site does not stop the others.** `deploy` asks Apache about the new configuration
+  before it restarts it. If Apache refuses it or does not start, `deploy` puts the old files back
+  and says [what you must do](docs/03-site-lifecycle.md#if-apache-refuses-a-change): on the screen,
+  at each login, in the system log and by mail to `root`.
 - **`delete` does not lose data.** The [backup](docs/03-site-lifecycle.md#backups) contains the
   checkout, and no backup replaces an older one. Without a complete backup, the account and
   its files stay.
