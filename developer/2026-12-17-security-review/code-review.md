@@ -21,3 +21,18 @@ T-15 (`fa5ae41`). T-25 and T-21 are reviewed when they are merged.
 | ST-12 | `run_bootstrap` gets `mode_ip_only` and `look_up_ip`, and one follows from the other. | Judgement | open |
 | ST-13 | `delete_project` has about 130 lines. | Judgement | open |
 | ST-14 | `CommandRunner.note` uses plain `print`, so a lost terminal can stop a command halfway. | Judgement | open |
+
+## Spec
+
+No criterion is missing entirely. Checked without findings: T-01 to T-12, T-14, T-16, T-19, T-20, T-22 to T-24.
+
+| # | Severity | Ticket | Finding | Resolution |
+|---|---|---|---|---|
+| SP-01 | High | T-15 | Ctrl-C while Apache restarts for a successful `create` ends with advice to remove the new account. Following it deletes a live site without a backup. | open: with T-25 |
+| SP-02 | Medium | T-13, T-15 | An interrupted `delete` does not say that the site is offline and how to bring it back. | open: with T-25 |
+| SP-03 | Low | T-15 | A second problem replaces the notice of the first one, which is then no longer repeated. | open |
+| SP-04 | Medium | T-17 | `--ip` and `--additional-ip` fail on a server that never used `bootstrap-apache --all`, because `httpd.conf` has no line to replace. docs/01 says that they work. | open |
+
+Not asked for, and kept, because the reports explain them and they do no harm: more limits for
+`go` services than T-19 lists, the lock, the search for killed commands and the check in `stop`
+(T-15), refusing a shared account in `create` (T-11), refusing query strings in sources (T-10).
