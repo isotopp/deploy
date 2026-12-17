@@ -36,7 +36,8 @@ def follow_links_of_root(path: Path) -> Path:
         if part == "..":
             real = real.parent
             continue
-        trusted = only_root_can_change(real)
+        # Also the directories above count: a site can move a directory of root inside its home.
+        trusted = all(only_root_can_change(place) for place in (real, *real.parents))
         real /= part
         if not real.is_symlink():
             continue

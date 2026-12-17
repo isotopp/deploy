@@ -210,6 +210,20 @@ def test_se01_the_directory_of_such_a_checkout_cannot_be_exchanged(
     assert not [entry for entry in saved() if "database" in entry]
 
 
+def test_a_moved_directory_of_root_is_not_trusted(deploy_cli, blog, places) -> None:
+    """Older versions left directories of root in homes. The site can give them a new name."""
+    (places / "database").write_text("precious")
+    (HOME / "left").mkdir(mode=0o755)
+    (HOME / "left/checkout").symlink_to(places)
+    as_site("mv ~/left ~/sites")
+    change_record(home=None, project_dir=str(HOME / "sites/checkout"))
+
+    output = succeed(deploy_cli("delete", "blog"))
+
+    assert "rm -rf" not in output and "sites/checkout is a symbolic link" in output
+    assert not [entry for entry in saved() if "database" in entry]
+
+
 def test_se01_an_exchange_after_the_plan_changes_nothing(
     deploy_cli, outside, places, systemctl
 ) -> None:
