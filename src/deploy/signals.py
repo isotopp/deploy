@@ -6,9 +6,11 @@ import signal
 import sys
 import threading
 from collections.abc import Generator, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from types import FrameType
 from typing import Any
+
+from .output import say
 
 
 class Interruption(KeyboardInterrupt):
@@ -52,8 +54,7 @@ class SignalGuard:
         if not self._holding:
             raise Interruption(number)
         if self._held is None:
-            with suppress(OSError):
-                print("deploy puts Apache in order first, then it stops", file=sys.stderr)
+            say("deploy puts Apache in order first, then it stops", sys.stderr)
         self._held = number
 
     @contextmanager

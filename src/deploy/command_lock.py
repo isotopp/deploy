@@ -30,9 +30,8 @@ from .notices import (
     NoticeError,
     prepare_directory,
     try_lock,
-    warn,
 )
-from .output import printable
+from .output import printable, warn
 from .runtime import RunMode
 from .signals import Interruption, SignalGuard
 from .validation import check_project_name

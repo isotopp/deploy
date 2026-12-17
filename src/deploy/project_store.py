@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -18,6 +17,7 @@ from .models import (
     project_from_record,
     project_path,
 )
+from .output import warn
 from .runtime import ExecutionContext, RunMode
 from .validation import TOKEN_STEPS
 
@@ -102,11 +102,10 @@ class ProjectStore:
         return project
 
     def warn_about_credentials(self, name: str) -> None:
-        print(
-            f"warning: the source of project {name} contains a password or token. It is hidden "
+        warn(
+            f"the source of project {name} contains a password or token. It is hidden "
             f"here, but other users of this server may be able to read it in "
-            f"{self.project_dir / name}. Switch it off and use a deploy key: {TOKEN_STEPS}",
-            file=sys.stderr,
+            f"{self.project_dir / name}. Switch it off and use a deploy key: {TOKEN_STEPS}"
         )
 
     def check_exportable(self, project: DeployProject) -> None:

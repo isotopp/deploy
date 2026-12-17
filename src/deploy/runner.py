@@ -14,7 +14,7 @@ from typing import TextIO
 
 from .credentials import HIDDEN, hide_credentials
 from .errors import CommandExecutionError, MissingProgramError, OutputLimitError
-from .output import escape_controls
+from .output import escape_controls, say
 from .runtime import ExecutionContext, RunMode, shell_join
 from .signals import ignore_ctrl_c
 
@@ -167,7 +167,7 @@ class CommandRunner:
     def note(self, text: str) -> None:
         """Show a step that `deploy` performs itself, without an external command."""
         if self.context.reporter is not None:
-            print(f"verbose: {text}")
+            say(f"verbose: {text}")
         if self.context.mode is RunMode.CONFIGTEST:
             with self._open_command_log() as handle:
                 handle.write(f"# deploy itself: {text}\n")
@@ -302,7 +302,7 @@ def _error_target(hide: bool) -> Generator[int | None]:
 def _copy_errors(reader: int) -> None:
     with open(reader, encoding="utf-8", errors="replace") as lines:
         for line in lines:
-            print(hide_credentials(line), end="", file=sys.stderr, flush=True)
+            say(hide_credentials(line), sys.stderr, end="")
 
 
 def _run_limited(

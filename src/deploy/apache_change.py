@@ -22,7 +22,7 @@ from .command_common import CommonOptions
 from .error_output import RESTORED
 from .errors import ApacheConfigError, ApacheStartError, CommandExecutionError
 from .notices import DOWN, START_FIRST, UNKNOWN, UP, Incident, NoticeBoard, clean_error
-from .output import printable
+from .output import escape_controls, printable, say
 from .runner import CommandResult, CommandRunner, OutputLimit
 from .runtime import RunMode, shell_join
 from .settings import DeployPaths
@@ -183,17 +183,9 @@ class ApacheService:
 
     def _show(self, result: CommandResult) -> None:
         stream = sys.stderr if self.options.json_output else sys.stdout
-        with suppress(OSError):  # The terminal may be gone.
-            for line in (result.stdout or "").splitlines():
-                # systemctl draws with characters outside ASCII, so keep those that are visible.
-                shown = (char if char.isprintable() else printable(char) for char in line)
-                print("".join(shown), file=stream)
-
-
-def _say(text: str) -> None:
-    """Show progress. Standard output is for the result."""
-    with suppress(OSError):
-        print(text, file=sys.stderr, flush=True)
+        for line in (result.stdout or "").splitlines():
+            # systemctl draws with characters outside ASCII, so keep those that are visible.
+            say(escape_controls(line), stream)
 
 
 @dataclass(frozen=True)
@@ -511,19 +503,20 @@ class ApacheChange:
     def _wait_for_certificate(self, watch: CertificateWatch) -> list[str]:
         """Wait with the lock: another restart could make mod_md lose its order."""
         self.board.end()
-        _say(
+        say(
             "Apache runs with the new configuration and asks for a certificate with the names of "
             f"all sites. deploy waits for it, at most {WAIT_SECONDS} seconds. If you press "
-            "Ctrl-C, the site stays."
+            "Ctrl-C, the site stays.",
+            sys.stderr,
         )
         problems = self.service.wait_for_certificate(watch)
         if not problems:
             self.certificate_is_missing = False
-            _say("The certificate is ready, and Apache uses it.")
+            say("The certificate is ready, and Apache uses it.", sys.stderr)
             return []
         if self.service.is_running() == DOWN:
             raise self._stopped_at_the_reload(problems[0])
-        _say("The certificate is not ready. See the warning.")
+        say("The certificate is not ready. See the warning.", sys.stderr)
         return [f"{problem} {self._look_later()}" for problem in problems]
 
     def _stopped_at_the_reload(self, problem: str) -> ApacheConfigError:

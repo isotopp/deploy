@@ -44,8 +44,7 @@ from .models import (
     GoSiteProject,
     SourceBackedProject,
 )
-from .notices import warn
-from .output import escape_controls
+from .output import escape_controls, say, warn
 from .project_store import ProjectStore
 from .runner import CommandRunner
 from .runtime import RunMode, shell_join
@@ -816,11 +815,10 @@ def _warn_about_short_source_path(
     """Up to 1.0.5, records kept a local source as typed."""
     if project.source_type != "local_git" or project.source.startswith("/"):
         return
-    print(
-        f"warning: the source of project {project.name} is {project.source!r}, which depends on "
+    warn(
+        f"the source of project {project.name} is {project.source!r}, which depends on "
         f"how you run deploy. This update uses {local_git_source(project)}. If that is right, "
-        f"write it as \"source\" into {store.project_dir / project.name}.",
-        file=sys.stderr,
+        f"write it as \"source\" into {store.project_dir / project.name}."
     )
 
 
@@ -837,7 +835,7 @@ def update_project(name: str, options: CommonOptions) -> int:
         with options.execution.step("check go service"):
             ensure_unit_can_be_controlled(project, options, "update")
     for warning in existing_clash_warnings(project, options):
-        print(f"warning: {warning}", file=sys.stderr)
+        warn(warning)
     with options.execution.step("build update plan"):
         plan = build_update_plan(project, bundle=bundle)
     if source_backed:
@@ -975,9 +973,9 @@ def bootstrap_apache(
         )
     # A question here could block a script forever, so this only informs.
     if result.first_run:
-        print(CERTIFICATE_TERMS, file=sys.stderr)
+        say(CERTIFICATE_TERMS, sys.stderr)
     for warning in result.warnings:
-        print(f"warning: {warning}", file=sys.stderr)
+        warn(warning)
     return print_result(
         options,
         "bootstrap_apache",

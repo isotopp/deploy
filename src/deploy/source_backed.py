@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 import pwd
 import subprocess
-import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -44,6 +43,7 @@ from .models import (
     StaticSiteProject,
     WsgiSiteProject,
 )
+from .output import warn
 from .ownership import return_root_owned_files
 from .runner import CommandRunner, OutputLimit
 from .runtime import RunMode, shell_join
@@ -278,10 +278,7 @@ def return_old_root_files(project: DeployProject, options: CommonOptions) -> Non
     )
     for path in left_alone[:MAX_PATHS_SHOWN]:
         # The site chooses the names, which must not control the terminal.
-        print(
-            f"warning: {str(path)!r} belongs to root and only root can read it; left unchanged",
-            file=sys.stderr,
-        )
+        warn(f"{str(path)!r} belongs to root and only root can read it; left unchanged")
     _warn_about_more_paths(len(left_alone))
 
 
@@ -488,20 +485,16 @@ def _change_modes(
     unchanged = [name for name in (result.stdout or "").split("\0") if name]
     for name in unchanged[:MAX_PATHS_SHOWN]:
         # The site chooses the names, which must not control the terminal.
-        print(
-            f"warning: {project.username} cannot open {name!r} to everybody, because it belongs "
-            "to another user or is protected; Apache may be unable to read it",
-            file=sys.stderr,
+        warn(
+            f"{project.username} cannot open {name!r} to everybody, because it belongs "
+            "to another user or is protected; Apache may be unable to read it"
         )
     _warn_about_more_paths(len(unchanged))
 
 
 def _warn_about_more_paths(count: int) -> None:
     if count > MAX_PATHS_SHOWN:
-        print(
-            f"warning: the same is true for {count - MAX_PATHS_SHOWN} more paths",
-            file=sys.stderr,
-        )
+        warn(f"the same is true for {count - MAX_PATHS_SHOWN} more paths")
 
 
 def managed_user_gecos(hostname: str) -> str:
@@ -587,11 +580,7 @@ def _existing_safe_directories() -> set[str]:
     except OSError:  # Without Git, a project can still be deleted.
         completed = None
     if completed is None or completed.returncode not in {0, 1}:
-        print(
-            "warning: cannot read Git's global configuration; "
-            "old safe.directory entries may remain",
-            file=sys.stderr,
-        )
+        warn("cannot read Git's global configuration; old safe.directory entries may remain")
         return set()
     return {entry for entry in completed.stdout.split("\0") if entry}
 

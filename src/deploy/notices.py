@@ -12,9 +12,7 @@ import os
 import shutil
 import stat
 import subprocess
-import sys
 from collections.abc import Callable, Sequence
-from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from email.message import EmailMessage
@@ -23,7 +21,7 @@ from socket import getfqdn
 
 from .credentials import hide_credentials
 from .fs import read_untrusted
-from .output import printable
+from .output import printable, warn
 from .saved_files import replace_file
 
 STATE_DIRECTORY = Path("/var/lib/deploy")
@@ -136,11 +134,6 @@ def clean_error(text: str) -> str:
     lines = [line for line in lines if not any(words in line for words in HARMLESS)]
     lines = list(dict.fromkeys(lines))[-MAX_ERROR_LINES:]
     return "\n".join(f"  {hide_credentials(line[:MAX_LINE_LENGTH])}" for line in lines)
-
-
-def warn(text: str) -> None:
-    with suppress(OSError):
-        print(f"warning: {text}", file=sys.stderr, flush=True)
 
 
 class NoticeBoard:
