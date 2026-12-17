@@ -66,8 +66,8 @@ def command_lock(
         paths.append(SERVER_LOCK)
     locks: list[int] = []
     try:
-        _take(paths, command, locks, wait=wait)
-        if server:
+        if _take(paths, command, locks, wait=wait) and server:
+            # Without the lock, the command that wrote the note may still be at work.
             NoticeBoard().report_killed_command()
         yield
     finally:
@@ -88,7 +88,8 @@ class _Holder:
         return f"another deploy command is at work: 'deploy {self.command}'"
 
 
-def _take(paths: Sequence[Path], command: str, locks: list[int], *, wait: bool) -> None:
+def _take(paths: Sequence[Path], command: str, locks: list[int], *, wait: bool) -> bool:
+    """Return whether this command has all locks. Without `wait`, or without files, it goes on."""
     deadline = time.monotonic() + WAIT_MINUTES * 60
     signals = SignalGuard()
     signals.install()
@@ -98,13 +99,15 @@ def _take(paths: Sequence[Path], command: str, locks: list[int], *, wait: bool) 
             lock = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             locks.append(lock)
             if not _wait_for(lock, command, deadline if wait else None):
-                return
+                return False
             _write_holder(lock, command)
+        return True
     except Interruption as stop:
         stop.explain(["Nothing was changed."])
         raise
     except (OSError, NoticeError) as exc:
         warn(f"deploy cannot keep other deploy commands away while it works: {exc}")
+        return False
     finally:
         signals.uninstall()
 

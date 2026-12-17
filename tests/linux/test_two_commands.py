@@ -24,6 +24,8 @@ PROJECTS = Path("/etc/projects")
 SITES = Path("/etc/httpd/conf.sites.d")
 TLS = Path("/etc/httpd/conf.d/ssldomain.conf")
 STATE = Path("/var/lib/deploy")
+NOTE = STATE / "running.json"
+MOTD = Path("/etc/motd.d/deploy-action-needed")
 WAITS = "another deploy command is at work"
 # Nothing here takes this long. It only keeps a failing test from hanging.
 PATIENCE = 60
@@ -323,6 +325,64 @@ def test_stop_does_not_wait_but_warns(server, start, gate, slow_source, systemct
     gate.open()
     assert create.finish() == 0
     assert "at work" not in server("stop", "other").stderr
+
+
+def test_stop_does_not_call_a_running_command_killed(server, start, gate, systemctl) -> None:
+    """The command is at work on Apache's files, which is what its note is for."""
+    check = systemctl.directory / "apachectl"
+    free = gate.directory / "free"
+    check.write_text(f"#!/bin/sh\n[ -e {free} ] || {gate.program}\n")
+    check.chmod(0o755)
+    create = start(*redirect("one"))
+    gate.wait()
+    free.touch()
+    assert NOTE.exists()
+
+    result = server("stop", "other")
+
+    assert result.returncode == 0 and "'deploy create redirect one'" in result.stderr
+    assert "ACTION NEEDED" not in result.stderr and not MOTD.exists()
+    assert NOTE.exists()
+    # So the next command still notices if it is really killed.
+    create.process.kill()
+    create.finish()
+    gate.open()
+    assert "was killed" in server("restart", "other").stderr
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
+def test_a_lost_connection_during_a_build_is_explained(
+    server, start, gate, slow_source, number
+) -> None:
+    create = start("--json", *static("one", slow_source))
+    gate.wait()
+
+    create.process.send_signal(number)
+
+    assert create.finish() == 128 + number, create.said()
+    assert "userdel -r one" in create.said()
+    error = json.loads(create.output.read_text("utf-8"))["error"]
+    assert error["type"] == "interrupted" and "userdel -r one" in " ".join(error["notes"])
+    assert not list(Path("/var/tmp").glob("deploy-*"))
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
+def test_a_lost_connection_during_an_update_leaves_no_copy_of_the_history(
+    server, start, gate, blog, systemctl, number
+) -> None:
+    # This is how deploy opens the finished copy for the site.
+    program = systemctl.directory / "chgrp"
+    program.write_text(f'#!/bin/sh\n{gate.program}\nexec /usr/bin/chgrp "$@"\n')
+    program.chmod(0o755)
+    update = start("update", "blog")
+    gate.wait()
+    assert list(Path("/var/tmp").glob("deploy-*"))
+
+    update.process.send_signal(number)
+
+    assert update.finish() == 128 + number, update.said()
+    assert "stopped by" in update.said()
+    assert not list(Path("/var/tmp").glob("deploy-*"))
 
 
 @pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])

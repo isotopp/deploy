@@ -19,7 +19,7 @@ from .errors import SourceRepositoryError
 from .gitops import local_git_source
 from .models import SourceBackedProject
 from .runner import CommandRunner
-from .signals import ignore_ctrl_c
+from .signals import ignore_signals
 
 # Not /tmp, which is often a small RAM disk.
 BUNDLE_PARENT = Path("/var/tmp")
@@ -107,7 +107,7 @@ def source_bundle(
         runner.run(["chmod", "u=rwX,g=rX,o=", *paths])
         yield
     finally:
-        with ignore_ctrl_c():
+        with ignore_signals():
             runner.run(["rm", "-rf", str(bundle.parent)], check=False)
 
 

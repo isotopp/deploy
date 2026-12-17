@@ -8,7 +8,7 @@ import os
 import sys
 import tomllib
 from collections.abc import Sequence
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
@@ -57,7 +57,7 @@ from .output import dump_json, warn
 from .project_store import ProjectStore
 from .runtime import ExecutionContext, RunMode, VerboseReporter
 from .settings import DeploySettings
-from .signals import Interruption
+from .signals import Interruption, explaining_signals
 
 # Exit statuses, as shells report a program that such a signal ended.
 INTERRUPTED = 130
@@ -867,7 +867,8 @@ def run(argv: Sequence[str] | None = None) -> int:
         if args.command == "logs":
             # It runs until somebody stops it, so the end would be too late.
             repeat_notices(None)
-        status = run_command(args)
+        with explaining_signals() if changing else nullcontext():
+            status = run_command(args)
         sys.stdout.flush()
         return status
     except UsageError as exc:

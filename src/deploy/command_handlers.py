@@ -60,7 +60,7 @@ from .service_units import (
     unit_left_alone_warning,
 )
 from .settings import DeploySettings
-from .signals import Interruption, SignalGuard
+from .signals import Interruption
 from .source_backed import (
     GIT_ENVIRONMENT,
     AccountRemoval,
@@ -625,21 +625,13 @@ class _DeleteProgress:
 
 
 @contextmanager
-def _explaining_interruptions(
-    progress: _DeleteProgress, options: CommonOptions
-) -> Generator[None]:
-    """Also a lost connection ends `delete` with an explanation, and without half a backup."""
-    signals = SignalGuard()
-    if options.execution.mode is RunMode.LIVE:
-        signals.install()
+def _explaining_interruptions(progress: _DeleteProgress) -> Generator[None]:
     try:
         yield
     except Interruption as stop:
         if progress.offline and not stop.explained:
             stop.explain(progress.explain())
         raise
-    finally:
-        signals.uninstall()
 
 
 def delete_project(name: str, options: CommonOptions, *, force: bool = False) -> int:
@@ -670,7 +662,7 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
             removal, removal_warnings = None, [_kept_account_warning(project, exc)]
 
     progress = _DeleteProgress(project, removal, options)
-    with _explaining_interruptions(progress, options):
+    with _explaining_interruptions(progress):
         return _delete_planned_project(
             project, unit, content, removal_warnings, progress, options, force=force
         )
