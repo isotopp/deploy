@@ -1,19 +1,24 @@
 from __future__ import annotations
 
-import ipaddress
 import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
-import httpx
-
 from .apache import render_ssldomain_config, site_hostnames_from_dir
-from .errors import AddressLookupError, ProjectValidationError, SettingsError
+from .errors import ProjectValidationError, SettingsError
 from .fs import FileSystem, read_text
 from .runner import CommandRunner
 from .runtime import ExecutionContext, RunMode
 from .settings import DeploySettings, load_stored_settings
+from .status_page import (
+    check_additional_addresses,
+    defines_status_page,
+    fetch_external_ip,
+    old_status_warnings,
+    render_status_addresses,
+    replace_status_addresses,
+)
 from .validation import check_email
 
 COMBINEDIO_LOG_FORMAT = '      LogFormat "%h %l %u %t \\"%r\\" %>s %b \\"%{{Referer}}i\\" \\"%{{User-Agent}}i\\" %I %O" combinedio'  # noqa: E501
@@ -92,20 +97,7 @@ AddDefaultCharset UTF-8
     MIMEMagicFile conf/magic
 </IfModule>
 
-<IfModule status_module>
-    <Location "/server-status">
-        SetHandler server-status
-        Require ip {server_status_ips}
-    </Location>
-</IfModule>
-
-<IfModule info_module>
-    <Location "/server-info">
-        SetHandler server-info
-        Require ip {server_status_ips}
-    </Location>
-</IfModule>
-
+{status_addresses}
 EnableSendfile on
 
 IncludeOptional conf.d/*.conf
@@ -280,6 +272,31 @@ MACROS_CONF_TEMPLATE = (
 <IfModule md_module>
     MDContactEmail __ADMIN_EMAIL__
 </IfModule>
+
+# Show Apache's status page to the operator, at https://localhost/server-status, and not
+# under the name of a site. A site's name is never an IP address, so the addresses of
+# this server work too. Requests that another web server passes on come from this server,
+# but not from the operator. They normally have one of the headers below.
+#
+# The first line of each section undoes what older versions of deploy wrote into httpd.conf,
+# for all sites. So a site's own page or application gets these addresses.
+<IfDefine !server-status-addresses>
+    Define server-status-addresses "127.0.0.1 ::1"
+</IfDefine>
+<Location "/server-status">
+    SetHandler none
+    <IfModule status_module>
+        <If "%{HTTP_HOST} =~ m#^(?:localhost|[0-9.]+|\\[[0-9a-f:.]+\\])(?::[0-9]*)?$#i \\
+            && -z req_novary('X-Forwarded-For') && -z req_novary('Forwarded') \\
+            && -z req_novary('X-Real-IP') && -z req_novary('Via')">
+            SetHandler server-status
+            Require ip ${server-status-addresses}
+        </If>
+    </IfModule>
+</Location>
+<Location "/server-info">
+    SetHandler none
+</Location>
 
 # Refuse hidden files, and everything in hidden directories, on the whole server. This
 # includes sites that were written by hand. What an application or another server
@@ -508,56 +525,11 @@ MACROS_CONF_TEMPLATE = (
 )
 
 
-ADDRESS_SERVICE = "https://api.ipify.org"
-
-
-def fetch_external_ip() -> str:
-    try:
-        response = httpx.get(ADDRESS_SERVICE, timeout=5.0)
-        response.raise_for_status()
-        return str(ipaddress.ip_address(response.text.strip()))
-    # The last three come from unusable proxy or certificate settings, or from another answer.
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError, ImportError, OSError) as exc:
-        raise AddressLookupError(
-            "could not find out the external IP address of this server, because asking "
-            f"{ADDRESS_SERVICE} failed: {exc}. Check that the server can reach the network, "
-            "then try again. Nothing was changed."
-        ) from exc
-
-
 def ensure_include(text: str, include_line: str) -> str:
     if include_line in text:
         return text
     text = text.rstrip() + "\n"
     return f"{text}{include_line}\n"
-
-
-def render_status_ip_ranges(external_ip: str, additional_ips: list[str]) -> str:
-    seen: set[str] = set()
-    values: list[str] = []
-    for value in [external_ip, *additional_ips, "127.0.0.1", "192.168.0.0/16"]:
-        if value not in seen:
-            seen.add(value)
-            values.append(value)
-    return " ".join(values)
-
-
-def update_status_ip_restrictions(text: str, external_ip: str, additional_ips: list[str]) -> str:
-    replacement = f"Require ip {render_status_ip_ranges(external_ip, additional_ips)}"
-    for location in ("/server-status", "/server-info"):
-        pattern = (
-            rf'(<Location\s+"{re.escape(location)}">.*?^[ \t]*)'
-            r'Require ip [^\n]*'
-        )
-        text = re.sub(
-            pattern,
-            # A function, because the addresses come from the command line and may contain "\".
-            lambda match: match[1] + replacement,
-            text,
-            count=1,
-            flags=re.DOTALL | re.MULTILINE,
-        )
-    return text
 
 
 def existing_ssldomain_hostnames(path: Path, fqdn: str) -> list[str]:
@@ -586,6 +558,7 @@ class BootstrapResult:
     written: dict[str, Path]
     admin_email: str
     external_ip: str | None = None
+    additional_ips: tuple[str, ...] = ()
     # No earlier run stored an address, so the operator has not seen the terms.
     first_run: bool = False
     warnings: tuple[str, ...] = ()
@@ -631,9 +604,12 @@ def other_server_admin_warnings(httpd_conf: Path, admin_email: str) -> list[str]
 
 
 def bootstrap_added_files(
-    settings: DeploySettings, fs: FileSystem, admin_email: str
+    settings: DeploySettings, fs: FileSystem, admin_email: str, status_addresses: list[str]
 ) -> dict[str, Path]:
     paths = settings.paths
+    httpd_text = read_text(paths.httpd_conf)
+    if status_addresses:
+        httpd_text = replace_status_addresses(httpd_text, status_addresses, paths.httpd_conf)
     reporter = fs.context.reporter
     with reporter.step("ensure apache site directory") if reporter else _noop_context():
         fs.mkdir(paths.apache_sites_dir)
@@ -649,7 +625,6 @@ def bootstrap_added_files(
                 render_ssldomain_config(existing_hostnames, fqdn=paths.machine_fqdn),
             ),
         }
-        httpd_text = read_text(paths.httpd_conf)
         written["httpd_conf"] = fs.write_text(
             paths.httpd_conf,
             ensure_include(httpd_text, paths.apache_sites_include),
@@ -660,23 +635,22 @@ def bootstrap_added_files(
 def bootstrap_ip_only(
     settings: DeploySettings,
     fs: FileSystem,
-    external_ip: str,
-    additional_ips: list[str],
+    status_addresses: list[str],
 ) -> dict[str, Path]:
     reporter = fs.context.reporter
     with reporter.step("update status ip restrictions") if reporter else _noop_context():
-        httpd_text = read_text(settings.paths.httpd_conf)
-        updated = update_status_ip_restrictions(httpd_text, external_ip, additional_ips)
-        return {"httpd_conf": fs.write_text(settings.paths.httpd_conf, updated)}
+        path = settings.paths.httpd_conf
+        updated = replace_status_addresses(read_text(path), status_addresses, path)
+        return {"httpd_conf": fs.write_text(path, updated)}
 
 
-def render_httpd_conf(external_ip: str, additional_ips: list[str], admin_email: str) -> str:
+def render_httpd_conf(status_addresses: list[str], admin_email: str) -> str:
     return HTTPD_CONF_TEMPLATE.replace(
         "__COMBINEDIO_LOG_FORMAT__",
         COMBINEDIO_LOG_FORMAT,
     ).format(
         server_admin=admin_email,
-        server_status_ips=render_status_ip_ranges(external_ip, additional_ips),
+        status_addresses=render_status_addresses(status_addresses),
     )
 
 
@@ -684,8 +658,7 @@ def bootstrap_all(
     settings: DeploySettings,
     fs: FileSystem,
     runner: CommandRunner,
-    external_ip: str,
-    additional_ips: list[str],
+    status_addresses: list[str],
     admin_email: str,
 ) -> dict[str, Path]:
     paths = settings.paths
@@ -711,7 +684,7 @@ def bootstrap_all(
         written: dict[str, Path] = {}
         written["httpd_conf"] = fs.write_text(
             paths.httpd_conf,
-            render_httpd_conf(external_ip, additional_ips, admin_email),
+            render_httpd_conf(status_addresses, admin_email),
         )
         written["ssl_conf"] = fs.write_text(paths.ssl_conf, SSL_CONF_CONTENT)
         written["brotli_module_conf"] = fs.write_text(paths.brotli_module_conf, BROTLI_CONF_CONTENT)
@@ -735,12 +708,13 @@ def run_bootstrap(
     mode_all: bool,
     mode_ip_only: bool,
     admin_email: str | None = None,
-    external_ip: str | None = None,
+    look_up_ip: bool = False,
     additional_ips: list[str] | None = None,
 ) -> BootstrapResult:
     """Write the shared Apache configuration in the operator's name.
 
-    Without `admin_email`, the address of an earlier run is used.
+    Without `admin_email`, the address of an earlier run is used. The server's external
+    address may see the status page with `mode_ip_only`, or with `look_up_ip` in other modes.
     """
     settings_file = settings.paths.deploy_config
     stored = load_stored_settings(settings_file)
@@ -751,24 +725,29 @@ def run_bootstrap(
         email = admin_email
     fs = FileSystem(context)
     runner = CommandRunner(context)
-    discovered_ip = external_ip
-    extra_ips = additional_ips or []
-
-    if mode_all or mode_ip_only:
-        discovered_ip = discovered_ip or fetch_external_ip()
+    extra_ips = check_additional_addresses(additional_ips or [])
+    external_ip = fetch_external_ip() if mode_ip_only or look_up_ip else None
+    status_addresses = [*([external_ip] if external_ip else []), *extra_ips]
 
     if mode_all:
-        assert discovered_ip is not None
-        written = bootstrap_all(settings, fs, runner, discovered_ip, extra_ips, email)
+        written = bootstrap_all(settings, fs, runner, status_addresses, email)
     elif mode_ip_only:
-        assert discovered_ip is not None
-        written = bootstrap_ip_only(settings, fs, discovered_ip, extra_ips)
+        written = bootstrap_ip_only(settings, fs, status_addresses)
     else:
-        written = bootstrap_added_files(settings, fs, email)
+        written = bootstrap_added_files(settings, fs, email, status_addresses)
 
     warnings = []
     if not mode_all:
         warnings += other_server_admin_warnings(settings.paths.httpd_conf, email)
+        if not status_addresses:
+            httpd_conf = settings.paths.httpd_conf
+            text = httpd_conf.read_text(encoding="utf-8", errors="replace")
+            warnings += old_status_warnings(text, httpd_conf)
+    if mode_ip_only and not defines_status_page(settings.paths.apache_macros_config):
+        warnings.append(
+            "the shared configuration is from an earlier version of deploy, so nobody can see "
+            "the status page yet. Run `deploy bootstrap-apache` as well"
+        )
     if mode_ip_only and admin_email is not None:
         warnings.append(
             "--ip does not change the address that Apache uses. "
@@ -782,7 +761,8 @@ def run_bootstrap(
     return BootstrapResult(
         written=written,
         admin_email=email,
-        external_ip=discovered_ip,
+        external_ip=external_ip,
+        additional_ips=tuple(extra_ips),
         first_run=stored.get("admin_email") is None,
         warnings=tuple(warnings),
     )

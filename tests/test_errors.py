@@ -305,7 +305,7 @@ def test_sr21_the_address_lookup(host) -> None:
         environment = {**host.environment, **proxy, "https_proxy": proxy["HTTPS_PROXY"]}
         command = ("--dry-run", "bootstrap-apache", "--ip", *EMAIL)
         assert_fails(
-            host, *command, parts=("IP address", "https://api.ipify.org", "network"),
+            host, *command, parts=("IP address", "https://api.ipify.org", "--additional-ip"),
             type="address_lookup", env=environment,
         )  # fmt: skip
         verbose = host.run("--verbose", *command, env=environment)

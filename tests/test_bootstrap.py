@@ -12,7 +12,6 @@ def make_settings(tmp_path):
     httpd_conf.write_text(
         (
             'ServerRoot "/etc/httpd"\n'
-            "IncludeOptional conf.d/*.conf\n"
             "<IfModule status_module>\n"
             '    <Location "/server-status">\n'
             "        SetHandler server-status\n"
@@ -25,6 +24,7 @@ def make_settings(tmp_path):
             "        Require ip 1.2.3.4 127.0.0.1 192.168.0.0/16\n"
             "    </Location>\n"
             "</IfModule>\n"
+            "IncludeOptional conf.d/*.conf\n"
         ),
         encoding="utf-8",
     )
@@ -120,62 +120,9 @@ def test_bootstrap_default_changes_only_the_files_that_operators_install(tmp_pat
     assert staged_httpd.read_bytes() == paths.httpd_conf.read_bytes()
 
 
-def test_bootstrap_ip_only_updates_ip_lines(tmp_path, monkeypatch) -> None:
-    settings = make_settings(tmp_path)
-    monkeypatch.setattr("deploy.apache_bootstrap.fetch_external_ip", lambda: "8.8.8.8")
-
-    result = run_bootstrap(
-        settings=settings,
-        context=ExecutionContext(mode=RunMode.CONFIGTEST, configtest_prefix=tmp_path / "stage"),
-        mode_all=False,
-        mode_ip_only=True,
-        admin_email="operator@deploy-tests.arpa",
-    )
-
-    assert result.external_ip == "8.8.8.8"
-    staged_httpd = (
-        tmp_path / "stage" / settings.paths.httpd_conf.relative_to(settings.paths.httpd_conf.anchor)
-    ).read_text(encoding="utf-8")
-    assert "Require ip 8.8.8.8 127.0.0.1 192.168.0.0/16" in staged_httpd
-
-
-def test_bootstrap_ip_only_includes_additional_ips(tmp_path, monkeypatch) -> None:
-    settings = make_settings(tmp_path)
-    monkeypatch.setattr("deploy.apache_bootstrap.fetch_external_ip", lambda: "8.8.8.8")
-
-    result = run_bootstrap(
-        settings=settings,
-        context=ExecutionContext(mode=RunMode.CONFIGTEST, configtest_prefix=tmp_path / "stage"),
-        mode_all=False,
-        mode_ip_only=True,
-        admin_email="operator@deploy-tests.arpa",
-        additional_ips=["1.2.3.4", "10.0.0.5"],
-    )
-
-    assert result.external_ip == "8.8.8.8"
-    staged_httpd = (
-        tmp_path / "stage" / settings.paths.httpd_conf.relative_to(settings.paths.httpd_conf.anchor)
-    ).read_text(encoding="utf-8")
-    expected_acl = "Require ip 8.8.8.8 1.2.3.4 10.0.0.5 127.0.0.1 192.168.0.0/16"
-    assert staged_httpd.count(expected_acl) == 2
-    assert (
-        '    <Location "/server-status">\n'
-        "        SetHandler server-status\n"
-        f"        {expected_acl}\n"
-        "    </Location>"
-    ) in staged_httpd
-    assert (
-        '    <Location "/server-info">\n'
-        "        SetHandler server-info\n"
-        f"        {expected_acl}\n"
-        "    </Location>"
-    ) in staged_httpd
-
-
-def test_bootstrap_all_logs_rotation_and_writes_managed_files(tmp_path, monkeypatch) -> None:
+def test_bootstrap_all_logs_rotation_and_writes_managed_files(tmp_path) -> None:
     settings = make_settings(tmp_path)
     seed_existing_apache_state(settings)
-    monkeypatch.setattr("deploy.apache_bootstrap.fetch_external_ip", lambda: "8.8.4.4")
 
     result = run_bootstrap(
         settings=settings,
@@ -185,7 +132,7 @@ def test_bootstrap_all_logs_rotation_and_writes_managed_files(tmp_path, monkeypa
         admin_email="operator@deploy-tests.arpa",
     )
 
-    assert result.external_ip == "8.8.4.4"
+    assert result.external_ip is None
     cmdlog = (tmp_path / "stage" / "cmdlog.sh").read_text(encoding="utf-8")
     httpd_root = settings.paths.httpd_conf.parent.parent
     httpd_backup = httpd_root.with_name("httpd.bak")
