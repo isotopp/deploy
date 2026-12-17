@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from .apache import render_site_config
 from .apache_bootstrap import run_bootstrap
 from .apache_state import write_apache_state, write_tls_state_excluding
 from .command_common import CommonOptions, prepare_project_for_adopt, prepare_project_for_create
-from .errors import ProjectNotFoundError
+from .errors import ProjectNotFoundError, ProjectValidationError
 from .fs import FileSystem
 from .gitops import build_update_plan
 from .models import CustomProject, DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
@@ -31,6 +32,7 @@ from .systemd import (
     go_site_service_unit_path,
     render_go_site_service,
 )
+from .validation import check_project_name, is_hostname
 
 
 def _pause_before_second_restart(options: CommonOptions) -> None:
@@ -365,8 +367,126 @@ def stop_project(name: str, options: CommonOptions) -> int:
     return 0
 
 
+@dataclass(frozen=True)
+class DeleteReport:
+    warnings: list[str]
+    project: DeployProject | None = None
+    project_file: Path | None = None
+    fragment_file: Path | None = None
+    apache_site_file: Path | None = None
+    systemd_unit_file: Path | None = None
+    backup_archive: Path | None = None
+    tls_file: Path | None = None
+
+
+def _print_delete_report(report: DeleteReport, options: CommonOptions, *, force: bool) -> None:
+    if options.json_output:
+        print(
+            dump_json(
+                {
+                    "phase": "delete",
+                    "mode": options.execution.mode.value,
+                    "force": force,
+                    "project": report.project,
+                    "deleted": {
+                        "project_file": report.project_file,
+                        "fragment_file": report.fragment_file,
+                        "apache_site_file": report.apache_site_file,
+                        "systemd_unit_file": report.systemd_unit_file,
+                        "backup_archive": report.backup_archive,
+                    },
+                    "written": {"apache_tls_file": report.tls_file},
+                    "warnings": report.warnings,
+                    "command_log": options.execution.command_log_path(),
+                }
+            )
+        )
+        return
+
+    print(f"mode: {options.execution.mode.value}")
+    print(f"force: {force}")
+    for label, path in (
+        ("deleted project_file", report.project_file),
+        ("deleted fragment_file", report.fragment_file),
+        ("deleted apache_site_file", report.apache_site_file),
+        ("deleted systemd_unit_file", report.systemd_unit_file),
+        ("backup_archive", report.backup_archive),
+        ("written apache_tls_file", report.tls_file),
+    ):
+        if path is not None:
+            print(f"{label}: {path}")
+    for warning in report.warnings:
+        print(f"warning: {warning}")
+    if options.execution.command_log_path() is not None:
+        print(f"command_log: {options.execution.command_log_path()}")
+
+
+def _delete_invalid_project(
+    name: str,
+    error: ProjectValidationError,
+    store: ProjectStore,
+    options: CommonOptions,
+    *,
+    force: bool,
+) -> int:
+    """Remove a record that failed validation without trusting what it says.
+
+    Only the Apache site file is removed besides the record, and only if the hostname is valid
+    and no other project uses it. The record's account, home and service are left alone.
+    """
+    reporter = options.execution.reporter
+    warnings = [
+        f"project record {name} is invalid ({error}): its account, home directory and service, "
+        "if any, were not touched; check them manually"
+    ]
+    site_file = _invalid_project_site_file(name, store, options)
+    if site_file is None:
+        warnings.append(
+            "Apache site file not removed, because the record has no usable hostname of its own; "
+            f"check {options.apache_sites_dir} manually"
+        )
+    with reporter.step("delete project metadata") if reporter else _noop_context():
+        project_file = store.delete(name)
+        fragment_file = store.delete_fragment(name)
+        if site_file is not None and options.execution.mode is not RunMode.DRY_RUN:
+            site_file.unlink(missing_ok=True)
+    with reporter.step("rewrite tls state") if reporter else _noop_context():
+        tls_file, tls_warnings = write_tls_state_excluding(options, store, excluded_names={name})
+    warnings.extend(tls_warnings)
+    with reporter.step("restart httpd") if reporter else _noop_context():
+        warnings.extend(restart_httpd(options, force=force))
+    _print_delete_report(
+        DeleteReport(
+            warnings=warnings,
+            project_file=project_file,
+            fragment_file=fragment_file,
+            apache_site_file=site_file,
+            tls_file=tls_file,
+        ),
+        options,
+        force=force,
+    )
+    return 0
+
+
+def _invalid_project_site_file(
+    name: str, store: ProjectStore, options: CommonOptions
+) -> Path | None:
+    try:
+        hostname = store.load_record(name).get("hostname")
+    except ProjectValidationError:
+        return None
+    if not isinstance(hostname, str) or not is_hostname(hostname):
+        return None
+    others, _ = store.load_supported_projects(excluded_names={name})
+    if any(project.hostname.lower() == hostname.lower() for project in others):
+        return None
+    return options.execution.stage_path(options.apache_sites_dir / f"{hostname}.conf")
+
+
 def delete_project(name: str, options: CommonOptions, *, force: bool = False) -> int:
     reporter = options.execution.reporter
+    check_project_name(name)
     store = ProjectStore(options.project_dir, context=options.execution)
     try:
         with reporter.step("load project") if reporter else _noop_context():
@@ -374,37 +494,12 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
     except ProjectNotFoundError:
         if not force:
             raise
-        warnings = [f"project already absent: {name}"]
-        if options.json_output:
-            print(
-                dump_json(
-                {
-                    "phase": "delete",
-                    "mode": options.execution.mode.value,
-                    "force": force,
-                    "project": None,
-                    "deleted": {
-                        "project_file": None,
-                        "fragment_file": None,
-                        "apache_site_file": None,
-                        "systemd_unit_file": None,
-                        "backup_archive": None,
-                    },
-                        "written": {"apache_tls_file": None},
-                        "warnings": warnings,
-                        "command_log": options.execution.command_log_path(),
-                    }
-                )
-            )
-            return 0
-
-        print(f"mode: {options.execution.mode.value}")
-        print(f"force: {force}")
-        for warning in warnings:
-            print(f"warning: {warning}")
-        if options.execution.command_log_path() is not None:
-            print(f"command_log: {options.execution.command_log_path()}")
+        _print_delete_report(
+            DeleteReport(warnings=[f"project already absent: {name}"]), options, force=force
+        )
         return 0
+    except ProjectValidationError as exc:
+        return _delete_invalid_project(name, exc, store, options, force=force)
     with reporter.step("delete project metadata") if reporter else _noop_context():
         deleted_project_file = store.delete(name)
         deleted_fragment_file = store.delete_fragment(name)
@@ -437,43 +532,20 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
         with reporter.step("purge source-backed project") if reporter else _noop_context():
             backup_archive, purge_warnings = purge_source_backed_project(project, options)
             warnings.extend(purge_warnings)
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "delete",
-                    "mode": options.execution.mode.value,
-                    "force": force,
-                    "project": project,
-                    "deleted": {
-                        "project_file": deleted_project_file,
-                        "fragment_file": deleted_fragment_file,
-                        "apache_site_file": deleted_site_file,
-                        "systemd_unit_file": deleted_systemd_unit_file,
-                        "backup_archive": backup_archive,
-                    },
-                    "written": {"apache_tls_file": tls_file},
-                    "warnings": warnings,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    print(f"force: {force}")
-    print(f"deleted project_file: {deleted_project_file}")
-    print(f"deleted fragment_file: {deleted_fragment_file}")
-    print(f"deleted apache_site_file: {deleted_site_file}")
-    if deleted_systemd_unit_file is not None:
-        print(f"deleted systemd_unit_file: {deleted_systemd_unit_file}")
-    if backup_archive is not None:
-        print(f"backup_archive: {backup_archive}")
-    print(f"written apache_tls_file: {tls_file}")
-    for warning in warnings:
-        print(f"warning: {warning}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
+    _print_delete_report(
+        DeleteReport(
+            warnings=warnings,
+            project=project,
+            project_file=deleted_project_file,
+            fragment_file=deleted_fragment_file,
+            apache_site_file=deleted_site_file,
+            systemd_unit_file=deleted_systemd_unit_file,
+            backup_archive=backup_archive,
+            tls_file=tls_file,
+        ),
+        options,
+        force=force,
+    )
     return 0
 
 

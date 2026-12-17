@@ -41,6 +41,7 @@ def test_clone_command_for_local_git_uses_safe_directory(tmp_path) -> None:
     assert command == (
         "git",
         "clone",
+        "--",
         str(source.resolve()),
         str(checkout),
     )

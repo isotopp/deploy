@@ -2,6 +2,12 @@
 
 This page covers the normal operational commands after a project record exists.
 
+## Invalid Records
+
+A record that is not valid JSON, or breaks the [field rules](04-site-types.md#field-rules), is invalid. `deploy show projects` lists it as `<invalid>` and prints the reason as a warning. Commands on other projects skip it with a warning. Commands on the project itself refuse to run, except `delete`.
+
+Correct the file in `/etc/projects`, or remove the project with `deploy delete <name>`. If the file name itself is not a valid project name, remove the file by hand.
+
 ## Show
 
 `show` displays a single project or the list of projects.
@@ -168,6 +174,8 @@ Examples:
 deploy delete snackbag
 deploy delete wiki
 ```
+
+If the record is [invalid](#invalid-records), `delete` removes the record and its fragment. It removes the Apache site file only if the record has a valid hostname that no other project uses. It does not touch the account, home directory or service, and says so in a warning.
 
 Force mode is for recovery cleanup:
 

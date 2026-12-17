@@ -43,7 +43,7 @@ def clone_command(
     source = project.source
     if project.source_type == "local_git":
         source = str(_resolved_source_path(project.source))
-    return ("git", "clone", source, str(checkout_path))
+    return ("git", "clone", "--", source, str(checkout_path))
 
 
 def discover_updater(project_root: Path) -> tuple[str, ...] | None:
