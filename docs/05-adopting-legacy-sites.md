@@ -88,6 +88,13 @@ deploy adopt go wiki \
   --upstream-port 3001
 ```
 
+`deploy` expects the service of the site as `wiki.service`. If it has another name, add
+`--service-name` without `.service`, such as `--service-name my-wiki`. `adopt` refuses
+services of the system and of other projects. If the service does not exist, it warns you.
+
+`deploy` then starts, stops and restarts your service, but never changes or removes its
+file. See [Services Of Go Sites](03-site-lifecycle.md#services-of-go-sites).
+
 For `go`, the upstream port is required in the new record format because Apache needs it for `ProxyVHost`.
 
 ## Managed Flags
@@ -111,6 +118,8 @@ If you delete an adopted source-backed site, `deploy` removes:
 - the project record
 - the Apache site file
 - TLS references
+
+It does not stop or remove the service of a `go` site, unless `deploy` wrote it. It names the service in a warning.
 
 It does not remove the user automatically. Instead it warns and tells you to inspect and run the archival and `userdel` commands manually if you really want that.
 

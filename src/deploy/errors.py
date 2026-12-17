@@ -30,6 +30,10 @@ class AdoptPreflightError(DeployError):
     """Raised when an adopt operation cannot safely attach to existing state."""
 
 
+class ServiceUnitError(DeployError):
+    """Raised when a systemd unit does not belong to the site that names it."""
+
+
 class UpdatePreflightError(DeployError):
     """Raised when an update operation requires manual inspection/intervention."""
 

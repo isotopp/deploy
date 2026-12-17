@@ -84,6 +84,37 @@ The fields `managed_user` and `managed_checkout` in the file are ignored. They d
 
 If the stored record is [invalid](#invalid-records), `import` refuses to replace it and says what to do.
 
+If an import changes the [service](#services-of-go-sites) of a `go` site, a warning names the old and the new one. A file without `service_name` means `<name>.service`.
+
+## Services Of Go Sites
+
+Each `go` site has a systemd service. Its name is the field `service_name` in the record, followed by `.service`. Records from version 1.0.5 and earlier may lack this field. Then the service is `<name>.service`.
+
+`deploy` overwrites and removes only services that it wrote for the same site. It recognizes them by a line in the file in `/etc/systemd/system`:
+
+```ini
+# deploy-project: wiki
+```
+
+Do not remove this line. You may change the rest of the file, but `delete` removes it with your changes. Files that 1.0.5 wrote have no such line. `deploy` recognizes them if nothing in them, or in the record, was changed.
+
+What each command does depends on whose service it is:
+
+| Service | `create` | `start`, `stop`, `restart`, `update` | `delete` |
+|---|---|---|---|
+| written by `deploy` for this site | replaces it | work | stops, disables and removes it |
+| yours: in `/etc/systemd/system`, but not written by `deploy`, or changed without the line | refuses | work | leaves it alone |
+| of another project | refuses | refuse | leaves it alone |
+| of the system, also if you replaced or linked it in `/etc` | refuses | refuse | leaves it alone |
+| a file that cannot be read, or is masked | refuses | refuse | leaves it alone |
+| none | writes it | `systemctl` reports the error | nothing to do |
+
+`adopt` and `import` write no service. They refuse a record in the same cases as `start`, and if another project already uses the service. `logs` only reads, so it works for every service.
+
+A refused command changes nothing. `delete` always removes the rest of the site, and a warning names the service it left alone. One exception: if `deploy` created the account of the site and your service runs as that account, `delete` stops the service, because it cannot remove the account otherwise.
+
+If 1.0.5 replaced a service of the system, `delete` removes only the file of `deploy` and tells you how to start the service of the system again. You can also [give the site its own service](06-upgrading-from-1.0.5.md#go-sites-named-like-a-system-service).
+
 ## Restart
 
 `restart <name>` rewrites the project Apache site config, regenerates TLS state, and restarts Apache.
@@ -273,6 +304,8 @@ deploy delete wiki
 ```
 
 If the record is [invalid](#invalid-records), `delete` removes the record and its fragment. It removes the Apache site file only if the record has a valid hostname that no other project uses. It does not touch the account, home directory or service, and says so in a warning.
+
+For `go` sites, `delete` also removes the service, [if `deploy` wrote it](#services-of-go-sites).
 
 Force mode is for recovery cleanup:
 

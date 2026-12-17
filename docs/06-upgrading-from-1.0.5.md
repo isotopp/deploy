@@ -178,6 +178,8 @@ its comment too. `deploy delete` compares it before it removes an account:
 usermod -c 'Website owner www.example.net' blog
 ```
 
+For a `go` site, also [mark its service](#go-sites-whose-service-file-was-changed).
+
 ### Sources Without A Full Path
 
 A Git tree on this server should be named by its full path, such as
@@ -214,6 +216,62 @@ To create a site again, remove the project with `deploy delete <name>` and run
 `deploy create` with a new user name. The site is offline in between. Deleting a refused
 record leaves the old account and its files alone. Remove them yourself when the new site
 works and you need nothing from them.
+
+### Go Sites Named Like A System Service
+
+Up to 1.0.5, the service of a `go` site had the name of the site. A site named `sshd`
+replaced the SSH server of the system. This lists your `go` sites:
+
+```sh
+grep -lE '"type": *"go_site"' /etc/projects/*
+```
+
+Look for a system service with the same name, and do this for each site. If there is
+none, `ls` says "No such file or directory", and there is nothing to do:
+
+```sh
+ls /usr/lib/systemd/system/sshd.service
+```
+
+If there is one, `deploy` refuses to start, stop, restart or update the site, because it
+could hit the wrong service. The site itself keeps running. Give it a service of its own.
+**Keep a second root shell open until you have checked that you can still log in.** The
+example is a site `sshd`:
+
+```sh
+mv /etc/systemd/system/sshd.service /etc/systemd/system/deploy-sshd.service
+systemctl daemon-reload
+systemctl restart sshd.service
+systemctl enable --now deploy-sshd.service
+```
+
+The third command starts the service of the system again. If you do not want that service,
+run `systemctl disable --now` with its name instead. Then add this line to
+`/etc/projects/sshd`, after the first `{`:
+
+```json
+  "service_name": "deploy-sshd",
+```
+
+Check the result:
+
+```sh
+deploy restart sshd
+```
+
+### Go Sites Whose Service File Was Changed
+
+`deploy delete` removes the service of a `go` site only if `deploy` wrote its file. It
+recognizes files from 1.0.5 by their content. If you changed the file in
+`/etc/systemd/system`, or the host name, user or directories in the record, `delete` leaves
+the service alone and says how to remove it. Everything else works as before. If the file
+serves only this site, you can mark it as the file of `deploy`. For a site `wiki`:
+
+```sh
+sed -i '1i # deploy-project: wiki' /etc/systemd/system/wiki.service
+```
+
+Do not mark a service that another program or site needs.
 
 ## Step 5: Check Your Own Repositories
 
@@ -372,6 +430,10 @@ for a private key, `chmod 700` for the home of a person.
 - **`adopt` refuses system accounts**, as `import` does: `root`, `apache`, and every account
   whose user ID is not in the range for normal users. Sites that you adopted earlier keep
   working.
+- **New `go` sites** get a service named `deploy-<name>.service`. Sites from earlier versions
+  keep theirs. `deploy` no longer touches services of the system or of other sites, and
+  `delete` leaves services alone that it did not write. See
+  [Services Of Go Sites](03-site-lifecycle.md#services-of-go-sites).
 - **`import`** wants an existing normal account and checkout, and shows you the fragment of
   a `custom` project before it installs it. See [Import](03-site-lifecycle.md#import).
 
@@ -394,6 +456,10 @@ for a private key, `chmod 700` for the home of a person.
   deploy bootstrap-apache && apachectl configtest && systemctl restart httpd
   ```
 
+- **`create go`** writes `deploy-<name>.service`. Scripts that use `<name>.service` need the
+  new name, or `--service-name <name>`.
+- **`delete` of a `go` site** succeeds if it leaves a service alone or finds none.
+  `systemd_unit_file` in its JSON output is `null` then, and `warnings` has the reason.
 - **Refused values:** commands that 1.0.5 accepted can now fail with exit status 1, before
   they change anything. `deploy show projects` still ends with status 0 if a record is
   invalid. Look for the type `<invalid>`.
