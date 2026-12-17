@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import select
 import signal
 import subprocess
 import time
@@ -10,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
-from .errors import CommandExecutionError
+from .errors import CommandExecutionError, OutputLimitError
 from .runtime import ExecutionContext, RunMode, shell_join
 
 FOLLOW_POLL_SECONDS = 0.1
@@ -23,6 +24,14 @@ class CommandResult:
     returncode: int
     # Set only when the command really ran and its output was captured.
     stdout: str | None = None
+
+
+@dataclass(frozen=True)
+class OutputLimit:
+    """How much a command may write, and how long it may run."""
+
+    size: int
+    seconds: float
 
 
 @dataclass
@@ -39,11 +48,14 @@ class CommandRunner:
         env: dict[str, str] | None = None,
         capture: bool = False,
         stdout_path: Path | None = None,
+        limit: OutputLimit | None = None,
     ) -> CommandResult:
         """Run a command, or only show it outside live mode.
 
         `stdout_path` names a new file for the output. It is opened by `deploy` itself,
-        not by `username`.
+        not by `username`. `limit` captures the output and raises OutputLimitError when the
+        command exceeds it, whatever the command does. Captured bytes that are not UTF-8
+        become surrogates.
         """
         command = tuple(argv)
         effective_command = command
@@ -75,15 +87,19 @@ class CommandRunner:
             if effective_env is not None:
                 subprocess_env = os.environ.copy()
                 subprocess_env.update(effective_env)
-            with _output_target(capture, stdout_path) as stdout:
-                completed = subprocess.run(
-                    effective_command,
-                    cwd=effective_cwd,
-                    check=False,
-                    env=subprocess_env,
-                    stdout=stdout,
-                    encoding="utf-8",
-                )
+            if limit is not None:
+                completed = _run_limited(effective_command, effective_cwd, subprocess_env, limit)
+            else:
+                with _output_target(capture, stdout_path) as stdout:
+                    completed = subprocess.run(
+                        effective_command,
+                        cwd=effective_cwd,
+                        check=False,
+                        env=subprocess_env,
+                        stdout=stdout,
+                        encoding="utf-8",
+                        errors="surrogateescape",
+                    )
             result = CommandResult(
                 argv=effective_command,
                 returncode=completed.returncode,
@@ -183,6 +199,38 @@ def _output_target(capture: bool, path: Path | None) -> Generator[int | None]:
         yield fd
     finally:
         os.close(fd)
+
+
+def _run_limited(
+    command: tuple[str, ...], cwd: Path | None, env: dict[str, str] | None, limit: OutputLimit
+) -> subprocess.CompletedProcess[str]:
+    deadline = time.monotonic() + limit.seconds
+    output = bytearray()
+    process = subprocess.Popen(
+        command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE
+    )
+    assert process.stdout is not None
+    try:
+        while True:
+            remaining = max(0.0, deadline - time.monotonic())
+            if not select.select([process.stdout], [], [], remaining)[0]:
+                raise OutputLimitError(f"no complete answer within {limit.seconds:g} seconds")
+            chunk = os.read(process.stdout.fileno(), 65536)
+            if not chunk:
+                break
+            output += chunk
+            if len(output) > limit.size:
+                raise OutputLimitError(f"more than {limit.size} bytes")
+        try:
+            returncode = process.wait(max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            raise OutputLimitError(f"still running after {limit.seconds:g} seconds") from None
+    finally:
+        process.stdout.close()
+        _stop_processes([process])
+    return subprocess.CompletedProcess(
+        command, returncode, output.decode("utf-8", errors="surrogateescape")
+    )
 
 
 def _stop_processes(processes: Sequence[subprocess.Popen[bytes]]) -> None:

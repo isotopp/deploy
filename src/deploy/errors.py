@@ -14,6 +14,14 @@ class CommandExecutionError(DeployError):
     """Raised when a subprocess command fails."""
 
 
+class OutputLimitError(CommandExecutionError):
+    """Raised when a subprocess wrote too much or took too long."""
+
+
+class SiteFileError(DeployError):
+    """Raised when a file in a site's checkout cannot be used."""
+
+
 class CreatePreflightError(DeployError):
     """Raised when a create operation is not safe to start."""
 

@@ -138,11 +138,13 @@ Behavior depends on site type:
 - `static`
   - `git reset --hard`
   - `git pull --rebase`
+  - optional [updater](#updater) from `pyproject.toml`
+  - open the [permissions](#permissions-of-static-sites) for Apache
 - `wsgi`
   - `git reset --hard`
   - `git pull --rebase`
   - `uv sync`
-  - optional updater from `pyproject.toml`
+  - optional [updater](#updater) from `pyproject.toml`
 - `go`
   - `git reset --hard`
   - `git pull --rebase`
@@ -162,6 +164,39 @@ deploy update wiki
 All of these commands run as the site's Unix user, except `systemctl`. `git reset`
 discards local changes to tracked files. Git never waits for a user name or password;
 it fails instead.
+
+### Updater
+
+A repository can name one command to run after each pull, for example to build pages:
+
+```toml
+[tool.deploy]
+updater = ["uv", "run", "python", "-m", "mysite.build"]
+```
+
+`create` and `update` read it from the `pyproject.toml` of the commit they just deployed.
+It runs in the checkout as the site's user, whatever its name. `update` ignores it for
+`go` sites. A site without `pyproject.toml` or without an updater is normal.
+
+`deploy` stops if `pyproject.toml` is not valid TOML, is larger than 256 KiB, or is not an
+ordinary file that the site's user can read. The message names the project and the line,
+but does not show the content. The new commit is already in the checkout then. Correct the
+file in the repository and run `deploy update` again. If this happens during `create`, the
+account and its home stay behind. Remove them with `userdel -r <user>` before you try again.
+
+`--dry-run` and `--configtest` pull nothing, so they cannot know the updater. They show
+`<updater named in ...>` instead.
+
+### Permissions Of Static Sites
+
+Apache reads a static site as its own user. So `create` and `update` end by opening the
+site for reading: the home gets mode 711, and everything in the checkout becomes readable
+for all users. `.git` directories are left out.
+
+The site's user makes these changes, so they cannot reach files of others. If such a file
+or directory in the checkout is closed, `deploy` prints a warning with its path and goes
+on. Visitors get an error for it. Look at the file first, as it may be private for a good
+reason. To publish it, commit it to the site's repository.
 
 ### Local Source Trees
 
