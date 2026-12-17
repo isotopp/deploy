@@ -11,6 +11,7 @@ from .errors import ImportPreflightError
 from .models import CustomProject, DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
 from .runtime import RunMode
 from .source_backed import ensure_adoptable_source_backed_target
+from .validation import check_new_source
 
 SourceBackedProject = StaticSiteProject | WsgiSiteProject | GoSiteProject
 
@@ -21,6 +22,7 @@ def check_imported_project(
     """Return the project to store, with its home and ownership flags settled, and warnings."""
     if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
         return project, []
+    check_new_source(project.name, project.source)
     if project.source_type == "local_git" and not project.source.startswith("/"):
         raise ImportPreflightError(
             f"project {project.name}: source {project.source!r} is not a full path, so it is "

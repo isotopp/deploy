@@ -7,6 +7,7 @@ from pathlib import Path
 from .gitops import local_git_source
 from .models import DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
 from .runtime import ExecutionContext
+from .validation import check_new_source
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ def default_home(username: str) -> str:
 def prepare_project_for_create(project: DeployProject) -> DeployProject:
     if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
         return project
+    check_new_source(project.name, project.source)
     if project.home is None:
         project = replace(project, home=default_home(project.username))
     if project.source_type == "local_git":

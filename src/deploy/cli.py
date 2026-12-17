@@ -415,10 +415,12 @@ def show_project(
                     f"warning: invalid project record {summary.name}: {summary.error}",
                     file=sys.stderr,
                 )
+            elif summary.source_has_credentials:
+                store.warn_about_credentials(summary.name)
         return 0
 
     with reporter.step("load project") if reporter else _noop_context():
-        project = store.load(name)
+        project = store.load_with_warning(name)
     with reporter.step("load fragment") if reporter else _noop_context():
         fragment_content = store.load_fragment(name)
     with reporter.step("render apache site") if reporter else _noop_context():
@@ -459,6 +461,7 @@ def export_project(
 ) -> int:
     with reporter.step("load project") if reporter else _noop_context():
         project = store.load(name)
+        store.check_exportable(project)
     with reporter.step("load fragment") if reporter else _noop_context():
         fragment_content = store.load_fragment(name)
     export_path = Path(name)

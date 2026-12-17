@@ -4,6 +4,8 @@ import os
 import select
 import signal
 import subprocess
+import sys
+import threading
 import time
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
@@ -11,15 +13,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
+from .credentials import HIDDEN, hide_credentials
 from .errors import CommandExecutionError, OutputLimitError
 from .runtime import ExecutionContext, RunMode, shell_join
 
 FOLLOW_POLL_SECONDS = 0.1
 FOLLOW_STOP_SECONDS = 2.0
+ERROR_OUTPUT_STOP_SECONDS = 2.0
 
 
 @dataclass(frozen=True)
 class CommandResult:
+    # As shown to the operator: passwords and tokens in addresses are hidden.
     argv: tuple[str, ...]
     returncode: int
     # Set only when the command really ran and its output was captured.
@@ -49,35 +54,30 @@ class CommandRunner:
         capture: bool = False,
         stdout_path: Path | None = None,
         limit: OutputLimit | None = None,
+        hide_in_errors: bool = False,
     ) -> CommandResult:
         """Run a command, or only show it outside live mode.
 
         `stdout_path` names a new file for the output. It is opened by `deploy` itself,
         not by `username`. `limit` captures the output and raises OutputLimitError when the
         command exceeds it, whatever the command does. Captured bytes that are not UTF-8
-        become surrogates.
+        become surrogates. `hide_in_errors` passes the command's standard error through a
+        filter that hides passwords and tokens in addresses.
         """
         command = tuple(argv)
+        shown = _without_credentials(command)
         effective_command = command
+        shown_command = shown
         effective_env = env
         effective_cwd = cwd
         if username is not None:
-            inner_command = command
-            if cwd is not None:
-                script = f"cd {shell_join([str(cwd)])} && exec {shell_join(command)}"
-                inner_command = ("sh", "-lc", script)
-                effective_cwd = None
-            inline_env_prefix: tuple[str, ...] = ()
-            if env is not None:
-                inline_env_prefix = (
-                    "env",
-                    *(f"{key}={value}" for key, value in sorted(env.items())),
-                )
-                effective_env = None
-            effective_command = ("sudo", "-u", username, "--", *inline_env_prefix, *inner_command)
+            effective_command = _as_user(username, command, cwd=cwd, env=env)
+            shown_command = _as_user(username, shown, cwd=cwd, env=env)
+            effective_env = None
+            effective_cwd = None
         reporter = self.context.reporter
         started_at: float | None = None
-        command_text = shell_join(effective_command)
+        command_text = shell_join(shown_command)
         if stdout_path is not None:
             command_text += f" > {shell_join([str(stdout_path)])}"
         if reporter is not None:
@@ -90,32 +90,41 @@ class CommandRunner:
             if limit is not None:
                 completed = _run_limited(effective_command, effective_cwd, subprocess_env, limit)
             else:
-                with _output_target(capture, stdout_path) as stdout:
+                with (
+                    _output_target(capture, stdout_path) as stdout,
+                    _error_target(hide_in_errors) as stderr,
+                ):
                     completed = subprocess.run(
                         effective_command,
                         cwd=effective_cwd,
                         check=False,
                         env=subprocess_env,
                         stdout=stdout,
+                        stderr=stderr,
                         encoding="utf-8",
                         errors="surrogateescape",
                     )
             result = CommandResult(
-                argv=effective_command,
+                argv=shown_command,
                 returncode=completed.returncode,
                 stdout=completed.stdout,
             )
             if reporter is not None and started_at is not None:
                 reporter.command_finished(command_text, started_at, completed.returncode)
             if check and completed.returncode != 0:
-                joined_command = shell_join(effective_command)
                 raise CommandExecutionError(
-                    f"command failed with exit code {completed.returncode}: {joined_command}"
+                    f"command failed with exit code {completed.returncode}: "
+                    f"{shell_join(shown_command)}"
                 )
             return result
 
         if self.context.mode is RunMode.CONFIGTEST:
             with self._open_command_log() as handle:
+                if shown != command:
+                    handle.write(
+                        "# The next command does not work as it is: "
+                        f"{HIDDEN} stands for a password or token.\n"
+                    )
                 if cwd is not None and username is None:
                     handle.write(f"cd {shell_join([str(cwd)])}\n")
                 if env is not None and username is None:
@@ -126,11 +135,11 @@ class CommandRunner:
                 handle.write(f"{command_text}\n")
             if reporter is not None and started_at is not None:
                 reporter.command_finished(command_text, started_at, 0)
-            return CommandResult(argv=effective_command, returncode=0)
+            return CommandResult(argv=shown_command, returncode=0)
 
         if reporter is not None and started_at is not None:
             reporter.command_finished(command_text, started_at, 0)
-        return CommandResult(argv=effective_command, returncode=0)
+        return CommandResult(argv=shown_command, returncode=0)
 
     def note(self, text: str) -> None:
         """Show a step that `deploy` performs itself, without an external command."""
@@ -187,6 +196,44 @@ class CommandRunner:
                 # A command that could not be started has no process to report.
                 for (command_text, started_at), process in zip(started, processes, strict=False):
                     reporter.command_finished(command_text, started_at, process.returncode)
+
+
+def _without_credentials(argv: Sequence[str]) -> tuple[str, ...]:
+    return tuple(hide_credentials(part) for part in argv)
+
+
+def _as_user(
+    username: str, command: tuple[str, ...], *, cwd: Path | None, env: dict[str, str] | None
+) -> tuple[str, ...]:
+    if cwd is not None:
+        script = f"cd {shell_join([str(cwd)])} && exec {shell_join(command)}"
+        command = ("sh", "-lc", script)
+    env_prefix: tuple[str, ...] = ()
+    if env is not None:
+        env_prefix = ("env", *(f"{key}={value}" for key, value in sorted(env.items())))
+    return ("sudo", "-u", username, "--", *env_prefix, *command)
+
+
+@contextmanager
+def _error_target(hide: bool) -> Generator[int | None]:
+    if not hide:
+        yield None
+        return
+    reader, writer = os.pipe()
+    copier = threading.Thread(target=_copy_errors, args=(reader,), daemon=True)
+    copier.start()
+    try:
+        yield writer
+    finally:
+        os.close(writer)
+        # Not forever: a helper that the command left running may keep the pipe open.
+        copier.join(ERROR_OUTPUT_STOP_SECONDS)
+
+
+def _copy_errors(reader: int) -> None:
+    with open(reader, encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            print(hide_credentials(line), end="", file=sys.stderr, flush=True)
 
 
 @contextmanager
