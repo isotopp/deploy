@@ -101,8 +101,10 @@ Example, if the address is already stored:
 deploy bootstrap-apache
 ```
 
-It writes `macros.conf` and `ssldomain.conf`. `httpd.conf` only changes if it does not
-include `conf.sites.d/*.conf` yet.
+It writes `macros.conf` and `ssldomain.conf`. From version 2.0.0 on, `macros.conf` also
+refuses hidden files, such as `.env`, on the whole server, [including sites that you wrote
+yourself](04-site-types.md#hidden-files-in-hand-written-sites).
+`httpd.conf` only changes if it does not include `conf.sites.d/*.conf` yet.
 
 ### IP Refresh Only
 
@@ -177,4 +179,9 @@ installed version.
 For later versions, [step 1](06-upgrading-from-1.0.5.md#step-1-install-the-new-version) and
 [step 2](06-upgrading-from-1.0.5.md#step-2-hide-private-files) of that page are enough.
 Step 2 is needed because a new version of `deploy` does not change the Apache configuration
-on disk by itself. Version 2.0.0 needs your email address there once.
+on disk by itself. Version 2.0.0 needs your email address there once, and a restart of each
+`go` site.
+
+If you go back to an older version, `deploy restart` with that version removes
+`allow_dotfiles` and other settings that it does not know from the project record. Keep a
+copy of `/etc/projects`.

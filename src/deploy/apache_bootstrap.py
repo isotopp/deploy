@@ -195,7 +195,12 @@ HTTPD_LOGROTATE_CONTENT = """# Note that logs are not compressed unless "compres
 
 
 def proxy_macro(
-    signature: str, upstream: str, *, tls: str = "", preserve_host: bool = True
+    signature: str,
+    upstream: str,
+    *,
+    tls: str = "",
+    preserve_host: bool = True,
+    refusal: str = "",
 ) -> str:
     return f"""<Macro {signature}>
     <VirtualHost *:80>
@@ -226,7 +231,7 @@ def proxy_macro(
         RequestHeader set X-Forwarded-For %{{REMOTE_ADDR}}s
         RequestHeader set X-Real-IP %{{REMOTE_ADDR}}s
         AllowEncodedSlashes NoDecode
-
+{refusal}
         Timeout 600
         ProxyTimeout 600
     </VirtualHost>
@@ -240,9 +245,18 @@ def proxy_macros_content() -> str:
         "        SSLProxyCheckPeerName on\n"
         '        SSLProxyCACertificateFile "$ca_file"\n'
     )
+    # Go sites use this macro as well, and their site files define this name. A macro of
+    # their own would stop Apache while macros.conf is from an older version of deploy.
+    refusal = (
+        "        <IfDefine refuse-dotfiles-$host>\n"
+        "            Use RefuseHiddenAddresses\n"
+        "        </IfDefine>\n"
+    )
     return "\n\n".join(
         [
-            proxy_macro("ProxyVHost $host $toport", "http://127.0.0.1:$toport"),
+            proxy_macro(
+                "ProxyVHost $host $toport", "http://127.0.0.1:$toport", refusal=refusal
+            ),
             proxy_macro("ProxyHttpVHost $host $upstream", "http://$upstream"),
             # mod_proxy uses the backend name for TLS SNI when host preservation is off.
             proxy_macro(
@@ -265,6 +279,43 @@ MACROS_CONF_TEMPLATE = (
 <IfModule md_module>
     MDContactEmail __ADMIN_EMAIL__
 </IfModule>
+
+# Refuse hidden files, and everything in hidden directories, on the whole server. This
+# includes sites that were written by hand. What an application or another server
+# answers is not a file, so it is not affected.
+#
+# Apache applies <If> sections last. So no Directory, Files or Location section and no
+# .htaccess file can publish a hidden file by accident. A site can allow one with an <If>
+# section of its own, see docs/04-site-types.md.
+#
+# The conditions: the path of the file has a hidden part,
+# and that part is not just in the path of the document root, or its .well-known,
+# and it is not a visible name in a .well-known directory that an Alias puts at the top.
+<If "%{REQUEST_FILENAME} =~ m#(?s)^/(?:.*/)?\\.# \\
+    && '%{DOCUMENT_ROOT}|%{REQUEST_FILENAME}' \\
+        !~ m#(?s)^([^|]*?)/*\\|\\1(?=/|$)(?:/\\.well-known(?=/|$))?(?!.*/\\.)# \\
+    && (%{REQUEST_URI} !~ m#(?s)^/\\.well-known/(?!(?:.*/)?\\.)# \\
+        || %{REQUEST_FILENAME} =~ m#/\\.(?!well-known(?:/|$))#)">
+    Require all denied
+    <IfModule access_compat_module>
+        # Otherwise `Satisfy Any` in rules for Apache 2.2 would undo the line above.
+        Satisfy All
+    </IfModule>
+</If>
+
+# Refuse addresses with a hidden part before an application sees them. It may serve files
+# from its checkout. %2f is a slash that Apache leaves for the application to decode.
+<Macro RefuseHiddenAddresses>
+    <LocationMatch "(?!^)(?:/|%2[fF])\\.|^/\\.(?!well-known(?:/|$))">
+        Require all denied
+    </LocationMatch>
+    # Apache resolves ".." before it decodes %2f, and applications often after. So both
+    # could see different names in an address with both. Browsers do not send such addresses.
+    <If "%{THE_REQUEST} =~ m#^[^?]*%2f#i \\
+        && %{THE_REQUEST} =~ m#^[^?]*(?:/|%2f)(?:\\.|%2e){2}(?:/|%2f|[? ])#i">
+        Require all denied
+    </If>
+</Macro>
 
 # Publish the files below $docroot, except hidden ones. Document roots are often
 # Git checkouts, which contain .git and may contain .env.
@@ -400,9 +451,14 @@ MACROS_CONF_TEMPLATE = (
         <Directory $appdir/$title/static>
             Require all granted
         </Directory>
+        # Apache serves these files itself, so the site's option does not open them.
         <LocationMatch "(?s)^/static(?=/).*/\\.">
             Require all denied
         </LocationMatch>
+        # The site file defines this name if the operator lets the application answer them.
+        <IfDefine !allow-dotfiles-$host>
+            Use RefuseHiddenAddresses
+        </IfDefine>
 
         WSGIDaemonProcess $title processes=5 threads=2 user=$unixuser group=$unixgroup \\
             display-name=%{GROUP} maximum-requests=100 python-home=$appdir/venv \\

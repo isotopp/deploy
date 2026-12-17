@@ -186,6 +186,7 @@ def build_parser() -> argparse.ArgumentParser:
     go_parser.add_argument("--home", default=None)
     go_parser.add_argument("--binary-name", default=None)
     go_parser.add_argument("--service-name", default=None)
+    add_allow_dotfiles_arg(go_parser)
 
     adopt_go_parser = adopt_subparsers.add_parser(
         "go",
@@ -200,6 +201,7 @@ def build_parser() -> argparse.ArgumentParser:
     adopt_go_parser.add_argument("--home", default=None)
     adopt_go_parser.add_argument("--binary-name", default=None)
     adopt_go_parser.add_argument("--service-name", default=None)
+    add_allow_dotfiles_arg(adopt_go_parser)
 
     redirect_parser = create_subparsers.add_parser(
         "redirect",
@@ -242,6 +244,7 @@ def build_parser() -> argparse.ArgumentParser:
     wsgi_parser.add_argument("--username", required=True)
     wsgi_parser.add_argument("--project-dir-name", default=None)
     wsgi_parser.add_argument("--home", default=None)
+    add_allow_dotfiles_arg(wsgi_parser)
 
     adopt_wsgi_parser = adopt_subparsers.add_parser(
         "wsgi",
@@ -253,6 +256,7 @@ def build_parser() -> argparse.ArgumentParser:
     adopt_wsgi_parser.add_argument("--username", required=True)
     adopt_wsgi_parser.add_argument("--project-dir-name", default=None)
     adopt_wsgi_parser.add_argument("--home", default=None)
+    add_allow_dotfiles_arg(adopt_wsgi_parser)
 
     bootstrap_parser = subparsers.add_parser(
         "bootstrap-apache",
@@ -298,6 +302,15 @@ def add_directory_listing_arg(parser: argparse.ArgumentParser) -> None:
         "--directory-listing",
         action="store_true",
         help="let visitors list directories that have no index.html (default: off)",
+    )
+
+
+def add_allow_dotfiles_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--allow-dotfiles",
+        action="store_true",
+        help="let the application answer addresses with a name that starts with a dot, "
+        "such as /.env (default: Apache refuses them, except /.well-known/)",
     )
 
 
@@ -351,6 +364,7 @@ def build_project_from_args(args: argparse.Namespace) -> DeployProject:
             managed_checkout=args.command != "adopt",
             binary_name=args.binary_name,
             service_name=args.service_name,
+            allow_dotfiles=args.allow_dotfiles,
         )
     if args.project_type == "redirect":
         return RedirectSiteProject(
@@ -385,6 +399,7 @@ def build_project_from_args(args: argparse.Namespace) -> DeployProject:
             home=args.home,
             managed_user=args.command != "adopt",
             managed_checkout=args.command != "adopt",
+            allow_dotfiles=args.allow_dotfiles,
         )
     return ProxyProject(
         name=args.name,
@@ -454,6 +469,8 @@ def show_project(
     print(f"hostname: {project.hostname}")
     if isinstance(project, StaticSiteProject):
         print(f"directory listing: {'on' if project.directory_listing else 'off'}")
+    if isinstance(project, (WsgiSiteProject, GoSiteProject)):
+        print(f"dotfiles: {'allowed' if project.allow_dotfiles else 'refused'}")
     print()
     if fragment_content is not None:
         print("fragment:")

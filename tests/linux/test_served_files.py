@@ -162,8 +162,8 @@ def test_wsgi_site_publishes_static_files_and_the_application(apache) -> None:
     assert_only_the_website_is_public(apache, hostname, prefix="/static", public=static_public)
     # Static files have no .well-known exception: that name is special only at the top.
     assert apache.get(hostname, "/static/.well-known/security.txt").status == 403
-    # The application answers every other address, hidden names included.
-    for path in ("/", "/users/.profile", "/.well-known/webfinger", "/.env", "/settings.py"):
+    # The application answers every other address that is not hidden.
+    for path in ("/", "/users/profile", "/.well-known/webfinger", "/settings.py"):
         response = apache.get(hostname, path)
         assert (response.status, response.body) == (200, f"application {path}")
 

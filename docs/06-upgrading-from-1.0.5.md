@@ -114,13 +114,39 @@ apachectl configtest
 systemctl restart httpd
 ```
 
+### Go Sites
+
+From version 2.0.0 on, Apache refuses addresses such as `/.env` for `wsgi` and `go` sites
+too, because the application runs next to these files. For `wsgi` sites, the steps above are
+enough. Each `go` site also needs a new site file. Skip this with version 1.1.0, or if this
+command, which lists the records of `go` sites, prints nothing:
+
+```sh
+grep -l '"type": "go_site"' /etc/projects/*
+```
+
+Run this once for each of them, here with a site `wiki`. It restarts the site and Apache:
+
+```sh
+deploy restart wiki
+```
+
+`deploy update` does not do this. Until you run the command, the site works as before and
+the application still gets all addresses. If an application needs hidden addresses,
+[allow them](04-site-types.md#hidden-addresses) for this site.
+
 ### Sites With Their Own Apache Configuration
 
-The new rules do not reach Apache configuration that you wrote yourself, in a `custom`
-project or in a file of your own. If it serves files from a directory, add
-[`Use ServeFiles`](04-site-types.md#when-to-use-custom-instead-of-a-typed-site) or make
-sure that there is nothing private in that directory. The same is true for `/var/www/html`.
-Check these sites with the `curl` commands above.
+This is about Apache configuration that you wrote yourself, in a `custom` project or in a
+file of your own, and about `/var/www/html`.
+
+**Version 2.0.0 and later** refuse hidden files there as well, after the steps above. Check
+these sites with the `curl` commands above. If a site has to publish a name that starts with
+a dot, [allow that name](04-site-types.md#hidden-files-in-hand-written-sites).
+
+**Version 1.1.0** does not protect them. If such a site serves files from a directory, add
+`Use ServeFiles /path/to/document-root` to its virtual host, or make sure that there is
+nothing private in that directory.
 
 ## Step 3: Replace Exposed Secrets
 
@@ -463,6 +489,8 @@ for a private key, `chmod 700` for the home of a person.
 
 - **Directory listings are off.** A directory without `index.html` answers 403. For a
   download site, [turn them on](04-site-types.md#directory-listings), after step 2.
+- **Hidden files in hand-written sites answer 403**, from version 2.0.0 on. So do addresses
+  such as `/.env` in `wsgi` and `go` sites. See [step 2](#go-sites).
 - **Symbolic links to files of another user answer 403**, for example to a shared
   directory for pictures. Copy the files into the site.
 - **WSGI applications** see `/var/www/<hostname>` as `DOCUMENT_ROOT`, not the checkout.

@@ -233,6 +233,29 @@ def test_the_documented_upgrade_repairs_a_server_made_by_1_0_5(old_server, guide
     assert apache.get("example.net", "/").status == 301
 
 
+def test_documented_command_protects_a_go_site(old_deploy_cli, guide, apache) -> None:
+    record = {
+        "type": "go_site", "project": "wiki", "hostname": "wiki.example.net",
+        "source_type": "git", "source": "https://git.example.net/wiki.git",
+        "username": "wiki", "home": "/home/wiki", "project_dir": "checkout", "upstream_port": 3001,
+    }  # fmt: skip
+    Path("/etc/projects").mkdir(exist_ok=True)
+    Path("/etc/projects/wiki").write_text(json.dumps(record), encoding="utf-8")
+    restarted = old_deploy_cli("restart", "wiki")
+    assert restarted.returncode == 0, restarted.stderr
+    apache.restart()
+    # Nothing listens on the port, so an address that Apache passes on answers 503.
+    assert apache.get("wiki.example.net", "/.env").status == 503
+
+    listed = guide.succeed("grep -l '\"type\": \"go_site\"' /etc/projects/*")
+    assert listed == "/etc/projects/wiki\n"
+    guide.succeed("deploy restart wiki")
+    apache.restart()
+
+    assert apache.get("wiki.example.net", "/.env").status == 403
+    assert apache.get("wiki.example.net", "/").status == 503
+
+
 def test_documented_corrections_keep_a_refused_site(
     old_deploy_cli, deploy_cli, guide, source_repository
 ) -> None:
