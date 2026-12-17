@@ -56,16 +56,18 @@ The upgrade guide has [the details for scripts](docs/06-upgrading-from-1.0.5.md#
 2. Run `deploy bootstrap-apache --admin-email you@example.net` with your own address, check
    the configuration and restart Apache. Most of the new protection needs this.
    See [step 2](docs/06-upgrading-from-1.0.5.md#step-2-hide-private-files).
-3. Run `deploy restart <name>` once for each `go` site.
-   See [Go Sites](docs/06-upgrading-from-1.0.5.md#go-sites).
-4. Run `deploy show projects` and read the warnings. They name projects with a password or
+3. Run `deploy restart <name>` once for each `static`, `wsgi` and `go` site.
+   See [New Site Files](docs/06-upgrading-from-1.0.5.md#new-site-files).
+4. If you ever ran `deploy bootstrap-apache --all`, create the directory for old logs.
+   See [Log Files](docs/06-upgrading-from-1.0.5.md#log-files).
+5. Run `deploy show projects` and read the warnings. They name projects with a password or
    token in the address of the repository.
    See [A Token In The Repository Address](docs/06-upgrading-from-1.0.5.md#a-token-in-the-repository-address).
-5. Move old backups, `/home/*.tgz`, to a private place.
+6. Move old backups, `/home/*.tgz`, to a private place.
    See [Old Backups Of Deleted Sites](docs/06-upgrading-from-1.0.5.md#old-backups-of-deleted-sites).
-6. Check whether a `go` site has the name of a system service, such as `sshd`.
+7. Check whether a `go` site has the name of a system service, such as `sshd`.
    See [Go Sites Named Like A System Service](docs/06-upgrading-from-1.0.5.md#go-sites-named-like-a-system-service).
-7. If you want, [limit your existing `go` sites](docs/06-upgrading-from-1.0.5.md#limit-your-go-sites).
+8. If you want, [limit your existing `go` sites](docs/06-upgrading-from-1.0.5.md#limit-your-go-sites).
 
 ### Security Fixes
 
@@ -80,6 +82,8 @@ The upgrade guide has [the details for scripts](docs/06-upgrading-from-1.0.5.md#
 - **The status page of Apache** is only for the server itself. Before, sites showed it to other
   computers, together with the whole configuration of Apache, if you had used
   `bootstrap-apache --all`.
+- **Links:** a site that somebody broke into could replace its checkout with a link, and so publish
+  files of others. Apache now refuses that.
 - **New `go` sites** can do less harm if somebody breaks into them.
 
 ### Better
@@ -97,6 +101,8 @@ The upgrade guide has [the details for scripts](docs/06-upgrading-from-1.0.5.md#
   traceback. [After A Failed Command](docs/02-testing-and-safe-generation.md#after-a-failed-command)
   helps if a command stopped halfway.
 - **Your email address**, and not that of the author of `deploy`, is used for certificates.
+- **Log rotation** works after `bootstrap-apache --all`. Before, a missing directory stopped it.
+- **`import`** warns if a file turns on directory listings or hidden addresses.
 - **`export`** does not overwrite files, and its previews write nothing.
 
 ### New Options
