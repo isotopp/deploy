@@ -31,6 +31,7 @@ def make_settings(tmp_path):
     return DeploySettings(
         paths=DeployPaths(
             project_dir=tmp_path / "etc" / "projects",
+            deploy_config=tmp_path / "etc" / "deploy" / "config.json",
             httpd_conf=httpd_conf,
             apache_sites_dir=httpd_root / "conf.sites.d",
             apache_tls_config=httpd_root / "conf.d" / "ssldomain.conf",
@@ -74,6 +75,7 @@ def test_bootstrap_default_writes_added_files_and_include(tmp_path) -> None:
         context=ExecutionContext(mode=RunMode.CONFIGTEST, configtest_prefix=tmp_path / "stage"),
         mode_all=False,
         mode_ip_only=False,
+        admin_email="operator@deploy-tests.arpa",
     )
 
     assert result.external_ip is None
@@ -105,12 +107,14 @@ def test_bootstrap_default_changes_only_the_files_that_operators_install(tmp_pat
         context=ExecutionContext(mode=RunMode.CONFIGTEST, configtest_prefix=stage),
         mode_all=False,
         mode_ip_only=False,
+        admin_email="operator@deploy-tests.arpa",
     )
 
     staged = {Path("/") / path.relative_to(stage) for path in stage.rglob("*") if path.is_file()}
     # The stage also holds the log of commands that a live run would execute.
     assert staged - {Path("/cmdlog.sh")} == {
         paths.apache_macros_config, paths.apache_tls_config, paths.httpd_conf,
+        paths.deploy_config,
     }  # fmt: skip
     staged_httpd = stage / paths.httpd_conf.relative_to(paths.httpd_conf.anchor)
     assert staged_httpd.read_bytes() == paths.httpd_conf.read_bytes()
@@ -125,6 +129,7 @@ def test_bootstrap_ip_only_updates_ip_lines(tmp_path, monkeypatch) -> None:
         context=ExecutionContext(mode=RunMode.CONFIGTEST, configtest_prefix=tmp_path / "stage"),
         mode_all=False,
         mode_ip_only=True,
+        admin_email="operator@deploy-tests.arpa",
     )
 
     assert result.external_ip == "8.8.8.8"
@@ -143,6 +148,7 @@ def test_bootstrap_ip_only_includes_additional_ips(tmp_path, monkeypatch) -> Non
         context=ExecutionContext(mode=RunMode.CONFIGTEST, configtest_prefix=tmp_path / "stage"),
         mode_all=False,
         mode_ip_only=True,
+        admin_email="operator@deploy-tests.arpa",
         additional_ips=["1.2.3.4", "10.0.0.5"],
     )
 
@@ -176,6 +182,7 @@ def test_bootstrap_all_logs_rotation_and_writes_managed_files(tmp_path, monkeypa
         context=ExecutionContext(mode=RunMode.CONFIGTEST, configtest_prefix=tmp_path / "stage"),
         mode_all=True,
         mode_ip_only=False,
+        admin_email="operator@deploy-tests.arpa",
     )
 
     assert result.external_ip == "8.8.4.4"

@@ -45,7 +45,47 @@ That includes:
   - `01-cgi.conf`
 - Apache include setup for `conf.sites.d/*.conf`
 
-It does not create project records or deploy application source trees.
+It also stores your email address in `/etc/deploy/config.json`. It does not create project
+records or deploy application source trees.
+
+## Your Email Address
+
+The first run needs the email address of the person who runs the server:
+
+```sh
+deploy bootstrap-apache --admin-email you@example.net
+```
+
+Replace `you@example.net` with your real address. `deploy` refuses example addresses,
+because nobody would get the mail, and Let's Encrypt refuses some of them. It also refuses
+addresses with unusual characters, which could change the Apache configuration.
+
+`deploy` remembers the address in `/etc/deploy/config.json`. Later runs need no option. To
+change the address, give the option again and restart Apache. The address is used for:
+
+- `MDContactEmail` in `macros.conf`, the contact for certificates
+- `ServerAdmin` in `macros.conf`, which visitors can see on some error pages
+- `ServerAdmin` in `httpd.conf`, but only with `--all`
+
+Without `--all`, `deploy` does not change the address in `httpd.conf`, because you may have
+edited that file. If it names another address, a warning gives the line and what to write.
+With `--ip`, a new address is stored but not used until you run plain
+`deploy bootstrap-apache`.
+
+**Let's Encrypt no longer sends mail before a certificate expires.** It stopped in June 2025.
+Use a monitoring service, or look at the expiry date now and then:
+
+```sh
+echo | openssl s_client -connect www.example.net:443 2>/dev/null | openssl x509 -noout -enddate
+```
+
+### Terms Of Let's Encrypt
+
+Certificates come from Let's Encrypt. `ssldomain.conf` contains
+`MDCertificateAgreement accepted`, which accepts its
+[Subscriber Agreement](https://letsencrypt.org/repository/) in your name. By running
+`deploy bootstrap-apache`, you accept that agreement. The first run reminds you of this on
+standard error, also with `--json`. It asks no question, so it works in scripts.
 
 ## Bootstrap Modes
 
@@ -55,11 +95,14 @@ It does not create project records or deploy application source trees.
 
 This writes the deploy-managed Apache shared files and ensures the site include is present.
 
-Example:
+Example, if the address is already stored:
 
 ```sh
 deploy bootstrap-apache
 ```
+
+It writes `macros.conf` and `ssldomain.conf`. `httpd.conf` only changes if it does not
+include `conf.sites.d/*.conf` yet.
 
 ### IP Refresh Only
 
@@ -107,12 +150,15 @@ Use `--all` only when you actually want to replace the host baseline. For an alr
 For a new host:
 
 ```sh
-deploy --configtest /root/httpd-bootstrap bootstrap-apache --all
+deploy --configtest /root/httpd-bootstrap bootstrap-apache --all --admin-email you@example.net
 diff -ur /etc/httpd /root/httpd-bootstrap/etc/httpd
-deploy bootstrap-apache --all
+deploy bootstrap-apache --all --admin-email you@example.net
 apachectl configtest
 systemctl restart httpd
 ```
+
+With `--configtest`, the address is stored below the prefix only. So the real run needs the
+option again.
 
 For an existing host where only the status ACL changed:
 
@@ -131,4 +177,4 @@ installed version.
 For later versions, [step 1](06-upgrading-from-1.0.5.md#step-1-install-the-new-version) and
 [step 2](06-upgrading-from-1.0.5.md#step-2-hide-private-files) of that page are enough.
 Step 2 is needed because a new version of `deploy` does not change the Apache configuration
-on disk by itself.
+on disk by itself. Version 2.0.0 needs your email address there once.

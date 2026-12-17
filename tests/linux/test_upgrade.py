@@ -21,6 +21,10 @@ DOCUMENT = Path(__file__).parents[2] / "docs/06-upgrading-from-1.0.5.md"
 CHECKOUT = Path("/home/blog/checkout")
 SOURCE = Path("/home/kris/Source/blog")
 RECORD = Path("/etc/projects/shortlink")
+# The reader replaces this address, which `deploy` refuses.
+PLACEHOLDER = "you@example.net"
+ADMIN_EMAIL = "operator@deploy-tests.arpa"
+OLD_ADDRESS = "somebody.else@old-server.arpa"
 
 
 @dataclass(frozen=True)
@@ -32,7 +36,7 @@ class Guide:
         """Run a documented command as an operator would, in root's home."""
         assert command in self.commands, f"not in {DOCUMENT.name}: {command}"
         return subprocess.run(
-            ["bash", "-c", command],
+            ["bash", "-c", command.replace(PLACEHOLDER, ADMIN_EMAIL)],
             cwd="/root",
             env=self.environment,
             capture_output=True,
@@ -49,12 +53,17 @@ class Guide:
 
 @pytest.fixture
 def guide(clean_system, systemctl, tmp_path) -> Iterator[Guide]:
-    blocks = re.findall(r"^```sh\n(.*?)^```", DOCUMENT.read_text("utf-8"), re.DOTALL | re.MULTILINE)
+    # Blocks in lists are indented.
+    blocks = re.findall(
+        r"^ *```sh\n(.*?)^ *```", DOCUMENT.read_text("utf-8"), re.DOTALL | re.MULTILINE
+    )
     # The container has no DNS, and Apache uses a self-signed certificate.
     (tmp_path / ".curlrc").write_text('insecure\nconnect-to = "::127.0.0.1:"\n', encoding="utf-8")
     path = f"{systemctl.directory}:{os.environ['PATH']}"
     yield Guide(
-        commands=tuple(line for block in blocks for line in block.replace("\\\n", "").splitlines()),
+        commands=tuple(
+            line.strip() for block in blocks for line in block.replace("\\\n", "").splitlines()
+        ),
         environment={**os.environ, "PATH": path, "CURL_HOME": str(tmp_path)},
     )
     shutil.rmtree("/root/upgrade", ignore_errors=True)
@@ -101,6 +110,13 @@ def old_server(old_deploy_cli, apache) -> None:
 
     # Replaces the macros that the `apache` fixture wrote with the new version.
     old_deploy("bootstrap-apache")
+    shutil.rmtree("/etc/deploy")
+    # `bootstrap-apache --all` wrote such a line, but needs a network in 1.0.5.
+    httpd_conf = Path("/etc/httpd/conf/httpd.conf")
+    httpd_conf.write_text(
+        re.sub("(?m)^ServerAdmin .*", f"ServerAdmin {OLD_ADDRESS}", httpd_conf.read_text("utf-8")),
+        encoding="utf-8",
+    )
     subprocess.run(["useradd", "--create-home", "kris"], check=True)
     kris("git", "init", "--quiet", "--initial-branch=main", str(SOURCE))
     kris_commits({"index.html": "one\n", "old.html": "one\n", ".env": "PASSWORD=secret\n"})
@@ -133,13 +149,23 @@ def test_the_documented_upgrade_repairs_a_server_made_by_1_0_5(old_server, guide
     assert guide.succeed("deploy version") == "1.1.0\n"
 
     # Step 2: hide private files.
-    guide.succeed("deploy --configtest /root/upgrade bootstrap-apache")
+    without_address = subprocess.run(
+        ["bash", "-c", "deploy bootstrap-apache"],
+        env=guide.environment, capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert without_address.returncode == 1
+    assert "--admin-email" in without_address.stderr
+    guide.succeed(
+        "deploy --configtest /root/upgrade bootstrap-apache --admin-email you@example.net"
+    )
     difference = guide.follow(
         "diff -u /etc/httpd/conf.d/macros.conf /root/upgrade/etc/httpd/conf.d/macros.conf"
     )
     assert "+<Macro ServeFiles $docroot>" in difference.stdout
     assert apache.get("www.example.net", "/.env").status == 200
-    guide.succeed("deploy bootstrap-apache")
+    applied = guide.follow("deploy bootstrap-apache --admin-email you@example.net")
+    assert applied.returncode == 0, applied.stderr
+    assert "ServerAdmin" in applied.stderr and "httpd.conf" in applied.stderr
     assert "Syntax OK" in guide.follow("apachectl configtest").stderr
     guide.succeed("systemctl restart httpd")
     apache.restart()
@@ -147,6 +173,20 @@ def test_the_documented_upgrade_repairs_a_server_made_by_1_0_5(old_server, guide
         answer = guide.succeed(f"curl -sI https://www.example.net/{path}")
         assert answer.split()[1] == "403"
     assert guide.succeed("curl -sI https://www.example.net/").split()[1] == "200"
+
+    # The old address is gone once the operator has edited httpd.conf.
+    assert OLD_ADDRESS in guide.succeed("grep -n '^ServerAdmin' /etc/httpd/conf/httpd.conf")
+    guide.succeed(
+        "sed -i 's/^ServerAdmin .*/ServerAdmin you@example.net/' /etc/httpd/conf/httpd.conf"
+    )
+    assert "Syntax OK" in guide.follow("apachectl configtest").stderr
+    for path in ("conf/httpd.conf", "conf.d/macros.conf"):
+        content = (Path("/etc/httpd") / path).read_text(encoding="utf-8")
+        assert set(re.findall(r"ServerAdmin (\S+)", content)) == {ADMIN_EMAIL}
+    again = guide.follow(
+        "deploy bootstrap-apache && apachectl configtest && systemctl restart httpd"
+    )
+    assert again.returncode == 0 and "warning" not in again.stderr
 
     # Step 3: the log shows the requests that `old_server` made.
     requests = guide.succeed(

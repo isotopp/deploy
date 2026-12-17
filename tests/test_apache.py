@@ -102,7 +102,7 @@ def test_renders_https_proxy_macro_output() -> None:
 
 
 def test_https_proxy_uses_the_upstream_host_for_certificate_verification() -> None:
-    macros = macros_conf_content()
+    macros = macros_conf_content("operator@deploy-tests.arpa")
     https = macros.split("<Macro ProxyHttpsVHost ", 1)[1].split("</Macro>", 1)[0]
 
     assert "ProxyPreserveHost Off" in https

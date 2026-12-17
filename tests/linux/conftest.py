@@ -14,9 +14,13 @@ from pathlib import Path
 
 import pytest
 
+# Nobody can register a name below .arpa, so this address reaches no one.
+ADMIN_EMAIL = "operator@deploy-tests.arpa"
+
 # What `deploy` changes besides users and their homes.
 SYSTEM_PATHS = (
     Path("/etc/projects"),
+    Path("/etc/deploy"),
     Path("/etc/httpd"),
     Path("/etc/systemd/system"),
     Path("/etc/logrotate.d"),
@@ -263,7 +267,7 @@ def apache(
     shutil.copy(key, packaged_key)
     # systemd normally creates this directory.
     Path("/run/httpd").mkdir(exist_ok=True)
-    bootstrapped = deploy_cli("bootstrap-apache")
+    bootstrapped = deploy_cli("bootstrap-apache", "--admin-email", ADMIN_EMAIL)
     assert bootstrapped.returncode == 0, bootstrapped.stderr
 
     yield server

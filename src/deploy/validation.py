@@ -33,6 +33,12 @@ _SYSTEM_TREES = frozenset(
 )
 _SHARED_DIRECTORIES = frozenset({"/", "/home", "/usr", "/var"})
 
+# Names that are reserved for examples, tests and local networks.
+_EXAMPLE_DOMAINS = (["example", "com"], ["example", "net"], ["example", "org"])
+_LOCAL_DOMAINS = frozenset(
+    {"example", "internal", "invalid", "lan", "local", "localdomain", "localhost", "test"}
+)
+
 
 def _refuse(field: str, value: object, rule: str) -> ProjectValidationError:
     return ProjectValidationError(f"invalid field: {field}: {value!r}: {rule}")
@@ -71,6 +77,35 @@ def check_hostname(field: str, value: str) -> None:
             value,
             "use a host name such as www.example.net, without wildcard, underscore, port, path "
             "or trailing dot; write international names in their xn-- form",
+        )
+
+
+def check_email(field: str, value: object) -> None:
+    """Accept a plain address that a person can receive mail at.
+
+    The value goes into Apache directives, so quotes and the characters that Apache expands
+    are left out, although mail would allow them.
+    """
+    local, _, domain = value.rpartition("@") if isinstance(value, str) else ("", "", "")
+    if (
+        len(local) > 64
+        or not _matches(r"[A-Za-z0-9_][A-Za-z0-9_+-]*(?:\.[A-Za-z0-9_+-]+)*", local)
+        or "." not in domain
+        or not is_hostname(domain)
+    ):
+        raise _refuse(
+            field,
+            value,
+            "use one plain address such as name@domain, of letters, digits, '.', "
+            "'_', '+' and '-'",
+        )
+    labels = domain.lower().split(".")
+    if labels[-1] in _LOCAL_DOMAINS or labels[-2:] in _EXAMPLE_DOMAINS:
+        raise _refuse(
+            field,
+            value,
+            "nobody can receive mail there, and Let's Encrypt may refuse to issue "
+            "certificates; use your real address",
         )
 
 
