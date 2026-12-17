@@ -705,7 +705,7 @@ def import_project(
         with reporter.step("check apache config") if reporter else _noop_context():
             change.check()
         with reporter.step("restart httpd") if reporter else _noop_context():
-            change.restart()
+            warnings.extend(change.restart())
     site_config = render_site_config(imported_project, fragment_content=fragment_content)
     if options.json_output:
         print(

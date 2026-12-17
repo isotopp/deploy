@@ -419,7 +419,7 @@ def test_a_running_process_keeps_the_account(deploy_cli, blog, python_patch, for
 
 def test_delete_waits_for_a_process_that_is_about_to_end(deploy_cli, blog, python_patch) -> None:
     """The user manager of systemd outlives `sudo` by about ten seconds."""
-    # Longer than the pause between the two Apache restarts.
+    # It ends while delete waits, which is at most 20 seconds.
     process = subprocess.Popen(["sudo", "-u", "blog", "sleep", "12"], cwd="/")
     succeed(deploy_cli("delete", "blog"))
     assert process.wait() == 0

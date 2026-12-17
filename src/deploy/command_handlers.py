@@ -300,7 +300,7 @@ def _create_checked_project(
         with reporter.step("check apache config") if reporter else _noop_context():
             change.check()
         with reporter.step("restart httpd") if reporter else _noop_context():
-            change.restart()
+            warnings.extend(change.restart())
     site_config = render_site_config(project, fragment_content=store.load_fragment(project.name))
     if options.json_output:
         print(
@@ -355,7 +355,7 @@ def adopt_project(project: DeployProject, options: CommonOptions) -> int:
         with reporter.step("check apache config") if reporter else _noop_context():
             change.check()
         with reporter.step("restart httpd") if reporter else _noop_context():
-            change.restart()
+            warnings.extend(change.restart())
     site_config = render_site_config(project, fragment_content=store.load_fragment(project.name))
     if options.json_output:
         print(
@@ -415,7 +415,7 @@ def restart_project(name: str, options: CommonOptions, *, confine: bool = False)
                     runner = CommandRunner(options.execution)
                     runner.run(["systemctl", "restart", go_site_service_unit_name(project)])
         with reporter.step("restart httpd") if reporter else _noop_context():
-            change.restart()
+            warnings.extend(change.restart())
     if options.json_output:
         print(
             dump_json(
@@ -474,7 +474,7 @@ def start_project(name: str, options: CommonOptions) -> int:
                 runner = CommandRunner(options.execution)
                 runner.run(["systemctl", "start", go_site_service_unit_name(project)])
         with reporter.step("start httpd") if reporter else _noop_context():
-            change.start()
+            warnings.extend(change.start())
     if options.json_output:
         print(
             dump_json(
@@ -637,7 +637,7 @@ def _delete_invalid_project(
         with reporter.step("check apache config") if reporter else _noop_context():
             warnings.extend(change.check())
         with reporter.step("restart httpd") if reporter else _noop_context():
-            warnings.extend(change.restart())
+            warnings.extend(change.restart(wait=False))
     _print_delete_report(
         DeleteReport(
             warnings=warnings,
@@ -822,7 +822,7 @@ def _delete_planned_project(
         with reporter.step("check apache config") if reporter else _noop_context():
             apache_warnings = change.check()
         with reporter.step("restart httpd") if reporter else _noop_context():
-            apache_warnings += change.restart()
+            apache_warnings += change.restart(wait=False)
         progress.apache_restarted = not change.leave_apache_alone
     progress.offline = True
     with reporter.step("remove old git safe directories") if reporter else _noop_context():

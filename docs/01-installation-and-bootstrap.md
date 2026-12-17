@@ -79,6 +79,10 @@ Use a monitoring service, or look at the expiry date now and then:
 echo | openssl s_client -connect www.example.net:443 2>/dev/null | openssl x509 -noout -enddate
 ```
 
+A certificate with the names of all sites comes when you create the first site. Let's Encrypt
+must be able to reach this server on port 80, under every name. `deploy create`
+[waits for the certificate](03-site-lifecycle.md#certificates-of-new-sites).
+
 ### Terms Of Let's Encrypt
 
 Certificates come from Let's Encrypt. `ssldomain.conf` contains

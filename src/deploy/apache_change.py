@@ -2,7 +2,8 @@
 
 Inside `with ApacheChange(...)`, FileSystem remembers every file before its first change. `check`
 asks Apache about the whole new configuration before anything is stopped. If the check or the
-start fails, the previous files come back.
+start fails, the previous files come back. When Apache runs with the new files, `restart` waits
+for the certificate of a new site.
 """
 
 from __future__ import annotations
@@ -11,11 +12,12 @@ import re
 import sys
 import time
 from collections.abc import Callable
-from contextlib import nullcontext, suppress
+from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Self
 
+from .certificates import WAIT_SECONDS, CertificateWatch, Status
 from .command_common import CommonOptions
 from .error_output import RESTORED
 from .errors import ApacheConfigError, ApacheStartError, CommandExecutionError
@@ -77,36 +79,68 @@ class ApacheService:
         return {0: UP, 3: DOWN, 4: DOWN}.get(result.returncode, UNKNOWN)
 
     def restart(self) -> _Failure | None:
-        """Restart Apache twice, and say why if it does not run afterwards.
-
-        Both a change and its rollback use this. mod_md gets a certificate for a new name in
-        the background after the first restart, and Apache loads it only at a later start. The
-        pause gives the certificate authority time, and keeps below systemd's limit of five
-        starts in ten seconds. Do not shorten it.
+        """Restart Apache, and say why if it does not run afterwards.
 
         The kill keeps long-lived connections, such as WebSockets, from delaying the restart.
         It fails if Apache is not running, which does not matter.
         """
+        self._forget_failed_starts()
         kill = ["systemctl", "kill", "--kill-whom=all", "--signal=SIGKILL", SERVICE]
-        restart = ["systemctl", "restart", SERVICE]
-        failure = self._start_with([kill], restart)
-        if failure is not None:
-            return failure
-        self._pause()
-        return self._start_with([kill], restart) or self._status()
+        return self._start_with([kill], ["systemctl", "restart", SERVICE])
 
-    def _pause(self) -> None:
-        reporter = self.options.execution.reporter
-        step = reporter.step("pause before second restart") if reporter else nullcontext()
-        with step:
-            if self.live:
-                time.sleep(PAUSE_SECONDS)
+    def pause_and_restart(self) -> _Failure | None:
+        """Give the certificate authority a fixed time, if deploy cannot see how far it is.
+
+        Apache loads a new certificate only at a later start. Do not shorten the pause.
+        """
+        with self._step("pause before second restart"):
+            time.sleep(PAUSE_SECONDS)
+        return self.restart()
 
     def start(self) -> _Failure | None:
-        return self._start_with([], ["systemctl", "start", SERVICE]) or self._status()
+        self._forget_failed_starts()
+        return self._start_with([], ["systemctl", "start", SERVICE])
 
-    def forget_failed_starts(self) -> None:
-        """Make systemd start Apache, even if that failed several times just before."""
+    def reload(self) -> str | None:
+        """Load the configuration and the certificates again without cutting connections."""
+        try:
+            result = self._run(["systemctl", "reload", SERVICE], SERVICE_LIMIT)
+        except CommandExecutionError as exc:
+            return clean_error(str(exc))
+        if result.returncode == 0:
+            return None
+        return clean_error(result.stdout or "") or "systemctl gave no reason"
+
+    def gets_certificates(self) -> bool:
+        """Whether Apache has mod_md. If nobody knows, the answer is yes."""
+        try:
+            result = self._run(["httpd", "-M"], CHECK_LIMIT)
+        except CommandExecutionError:
+            return True
+        return result.returncode != 0 or "md_module" in (result.stdout or "")
+
+    def wait_for_certificate(self, watch: CertificateWatch) -> list[str]:
+        with self._step("wait for the certificate"):
+            return watch.wait(self.reload)
+
+    def show_wait(self) -> None:
+        """Show the steps of a wait in a preview."""
+        self.runner.note(
+            "if the certificate does not have all names yet, wait for a new one, at most "
+            f"{WAIT_SECONDS} seconds. Only then, the next command follows"
+        )
+        self.reload()
+
+    def _step(self, name: str) -> AbstractContextManager[None]:
+        reporter = self.options.execution.reporter
+        return reporter.step(name) if reporter else nullcontext()
+
+    def _forget_failed_starts(self) -> None:
+        """Make systemd start Apache again, whatever happened just before.
+
+        It refuses after five starts in ten seconds. Quick commands in a row would reach that,
+        and good files would look bad.
+        """
         with suppress(CommandExecutionError):
             self._run(["systemctl", "reset-failed", SERVICE], QUESTION_LIMIT)
 
@@ -123,7 +157,7 @@ class ApacheService:
             return None
         return _Failure(self._why(result, began, logs))
 
-    def _status(self) -> _Failure | None:
+    def status(self) -> _Failure | None:
         try:
             result = self._run(["systemctl", "--no-pager", "status", SERVICE], QUESTION_LIMIT)
         except CommandExecutionError as exc:
@@ -158,6 +192,12 @@ class ApacheService:
                 # systemctl draws with characters outside ASCII, so keep those that are visible.
                 shown = (char if char.isprintable() else printable(char) for char in line)
                 print("".join(shown), file=stream)
+
+
+def _say(text: str) -> None:
+    """Show progress. Standard output is for the result."""
+    with suppress(OSError):
+        print(text, file=sys.stderr, flush=True)
 
 
 @dataclass(frozen=True)
@@ -224,6 +264,7 @@ class ApacheChange:
         self.when_interrupted = when_interrupted or self._site_is_complete
         # The new configuration stays from now on.
         self.settled = False
+        self.certificate_is_missing = False
         self.service = ApacheService(options)
         self.live = self.service.live
         self.files = options.execution.saved_files
@@ -269,10 +310,21 @@ class ApacheChange:
             raise
 
     def _site_is_complete(self) -> list[str]:
+        complete = f"The change is complete: site {self.site} is set up and stays, and Apache runs."
+        if self.certificate_is_missing:
+            return [f"{complete} Only its certificate is not ready yet.", self._look_later()]
         return [
-            f"The change is complete: site {self.site} is set up and stays, and Apache runs.",
+            complete,
             f"Next step: nothing has to be repeated. 'deploy show {self.site}' shows the site.",
         ]
+
+    def _look_later(self) -> str:
+        return (
+            "Until Apache has the certificate, browsers warn about new sites. Apache goes on "
+            "asking for it by itself. Next step: in ten minutes, or when the problem is solved, "
+            f"run 'deploy restart {self.site}'. It makes Apache use the certificate, or says why "
+            "there is none."
+        )
 
     def _put_back_after(self, error: BaseException) -> None:
         """Something else went wrong before Apache was touched, such as a full disk."""
@@ -366,39 +418,123 @@ class ApacheChange:
             "configuration", incident,
         )  # fmt: skip
 
-    def restart(self) -> list[str]:
-        """Let Apache load the new configuration. Return warnings."""
-        return self._activate(self.service.restart)
+    def restart(self, *, wait: bool = True) -> list[str]:
+        """Let Apache load the new configuration. Return warnings.
 
-    def start(self) -> list[str]:
-        """Start Apache if it does not run."""
-        loads = self.service.is_running() != UP if self.live else True
-        return self._activate(self.service.start, loads=loads)
-
-    def _activate(
-        self, start: Callable[[], _Failure | None], *, loads: bool = True
-    ) -> list[str]:
+        mod_md gets a certificate for a new name in the background, after the restart. With
+        `wait`, this lasts until Apache uses it. `delete` adds no name, so it need not wait.
+        """
         if self.leave_apache_alone:
             return []
+        if not self.live:
+            self.service.restart()
+            self.service.status()
+            if wait:
+                self.service.show_wait()
+            return []
+        logs = _LogMarks.now()
+        watch = CertificateWatch(self.options.apache_tls_config, logs.new_errors)
         with self.signals.hold():
-            self.service.forget_failed_starts()
-            failure = start()
+            failure = self.service.restart()
+            certificate = Status.UNKNOWN if failure else self._certificate(watch)
+            if wait and failure is None and certificate is Status.UNKNOWN:
+                failure = self.service.pause_and_restart()
+            failure = failure or self.service.status()
             if failure is not None:
                 return self._undo_failed_start(failure)
-            if self.live:
-                self.files.forget()
-                self.settled = True
-                # A start of a running Apache loads nothing, so it proves nothing.
-                if loads:
-                    self.board.clear()
+            self._take_effect()
+            self.certificate_is_missing = certificate is Status.MISSING
+        # A signal that came during the restart ends the command before the wait.
+        self._raise_held()
+        if certificate is Status.MISSING:
+            return self._wait_for_certificate(watch) if wait else [self._missing_warning()]
+        if certificate is Status.MANUAL and wait:
+            return [
+                "the certificate does not have all names, and Apache does not ask for a new one, "
+                "because its configuration says 'MDRenewMode manual'. Until you change that, "
+                "browsers warn about new sites."
+            ]
         return []
+
+    def start(self) -> list[str]:
+        """Start Apache if it does not run. Return warnings."""
+        loads = self.service.is_running() != UP if self.live else True
+        watch = CertificateWatch(self.options.apache_tls_config, str)
+        with self.signals.hold():
+            failure = self.service.start() or self.service.status()
+            if failure is not None:
+                return self._undo_failed_start(failure)
+            # A start of a running Apache loads nothing, so it proves nothing.
+            self._take_effect(loaded=loads)
+        if self.live and loads and watch.status() is Status.MISSING:
+            return [self._missing_warning()]
+        return []
+
+    def _take_effect(self, *, loaded: bool = True) -> None:
+        if self.live:
+            self.files.forget()
+            self.settled = True
+            if loaded:
+                self.board.clear()
+
+    def _certificate(self, watch: CertificateWatch) -> Status:
+        status = watch.status()
+        if status is Status.UNKNOWN and not self.service.gets_certificates():
+            # Nobody asks for certificates here, so there is nothing to wait for.
+            return Status.READY
+        return status
+
+    def _missing_warning(self) -> str:
+        return (
+            "the certificate does not have the names of all sites yet. Apache asks for a new one "
+            "by itself, but does not use it at once. Next step: in ten minutes, run "
+            "'deploy restart <name>' for any site"
+        )
+
+    def _wait_for_certificate(self, watch: CertificateWatch) -> list[str]:
+        """Wait with the lock: another restart could make mod_md lose its order."""
+        self.board.nothing_to_put_in_order()
+        _say(
+            "Apache runs with the new configuration and asks for a certificate with the names of "
+            f"all sites. deploy waits for it, at most {WAIT_SECONDS} seconds. If you press "
+            "Ctrl-C, the site stays."
+        )
+        problems = self.service.wait_for_certificate(watch)
+        if not problems:
+            self.certificate_is_missing = False
+            _say("The certificate is ready, and Apache uses it.")
+            return []
+        if self.service.is_running() == DOWN:
+            raise self._stopped_at_the_reload(problems[0])
+        _say("The certificate is not ready. See the warning.")
+        return [f"{problem} {self._look_later()}" for problem in problems]
+
+    def _stopped_at_the_reload(self, problem: str) -> ApacheConfigError:
+        return self._failed(
+            ApacheStartError,
+            "all sites on this server are down: Apache stopped while deploy waited for the "
+            "certificate",
+            Incident(
+                command=self.command,
+                site=self.site,
+                sites=DOWN,
+                situation=(
+                    f"'deploy {self.command}' was complete, and Apache ran with it. Then Apache "
+                    "stopped. Nothing was undone."
+                ),
+                next_step=(
+                    f"run 'systemctl restart {SERVICE}'. If that fails, look at "
+                    f"'journalctl -u {SERVICE}' and at 'apachectl configtest'."
+                ),
+                apache_error=problem,
+            ),
+        )
 
     def _undo_failed_start(self, failure: _Failure) -> list[str]:
         new_files = self.files.current()
         problems = self.files.restore()
-        # Otherwise systemd may refuse this start because of the ones that just failed.
-        self.service.forget_failed_starts()
-        before = self.service.restart()
+        # No wait: the certificate has the names of the previous files already.
+        before = self.service.restart() or self.service.status()
         again = f"'deploy {self.command}'"
         if before is None:
             incident = Incident(

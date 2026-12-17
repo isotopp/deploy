@@ -99,6 +99,12 @@ Standard output then has one JSON document and nothing else. Warnings, and the o
 programs such as `git` and `systemctl`, go to standard error. With `logs`, the lines of the
 logs go there too. Options such as `--json` and `--dry-run` come before the command.
 
+### What A Preview Leaves Out
+
+`--dry-run` and `--configtest` wait for nothing. They show the
+[wait for the certificate](03-site-lifecycle.md#certificates-of-new-sites) and the reload after
+it, although a live command needs them only if the certificate lacks a name.
+
 ## Errors And Exit Status
 
 If something is wrong, `deploy` prints a line that starts with `error:` to standard error. It
@@ -174,7 +180,7 @@ If Apache refuses a change or does not start, `error` also has an object `apache
 | `service_unit` | The service belongs to the system or to another site, cannot be replaced, or does not keep running with `--confine`. |
 | `backup` | `delete` could not save the data of a site, so it kept the account and its files. |
 | `apache_config` | Apache refuses the configuration. The files are as before, and Apache was [left alone](03-site-lifecycle.md#if-apache-refuses-a-change). |
-| `apache_start` | Apache did not start after the change. The files are as before. `apache_running` says whether Apache runs again. |
+| `apache_start` | Apache did not start after the change. The files are as before. Or it stopped later, while `deploy` waited for the certificate. Then the change stays. `apache_running` says whether Apache runs again. |
 | `apache_busy` | Another `deploy` command did not finish its change of Apache for five minutes. |
 | `source_repository` | The local Git tree cannot be used. |
 | `site_file` | A file in the site's checkout cannot be used, such as `pyproject.toml`. |
@@ -189,6 +195,10 @@ If Apache refuses a change or does not start, `error` also has an object `apache
 | `internal` | A bug in `deploy`. |
 
 Later versions may add more types.
+
+A certificate that does not come is not an error. The exit status is 0, and `warnings` in the
+result has the reason. See
+[If The Certificate Does Not Come](03-site-lifecycle.md#if-the-certificate-does-not-come).
 
 ### After A Failed Command
 

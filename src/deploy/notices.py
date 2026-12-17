@@ -170,6 +170,18 @@ class NoticeBoard:
                 )
             time.sleep(0.2)
 
+    def nothing_to_put_in_order(self) -> None:
+        """Apache runs with complete files, so the end of deploy would do no harm now.
+
+        The lock stays until `end`.
+        """
+        if os.geteuid() != 0:
+            return
+        try:
+            self.running_file.unlink(missing_ok=True)
+        except OSError as exc:
+            warn(f"deploy cannot remove {self.running_file}: {exc.strerror}")
+
     def end(self) -> None:
         if os.geteuid() != 0:
             return

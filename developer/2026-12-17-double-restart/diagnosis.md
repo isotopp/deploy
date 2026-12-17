@@ -1,5 +1,15 @@
 # Why deploy pauses between its two Apache restarts
 
+> **Solved in version 2.0.0.** `deploy` now waits for the certificate, as recommended below. The
+> [report of T-25](../2026-12-17-security-review/reports/T-25.md) says how. This text describes the
+> version before. The laboratory in `reproduce/` is gone, because it replaced parts of the old code.
+> It is in the Git history: `git show d71e4f3:developer/2026-12-17-double-restart/reproduce/lab.py`.
+> Its authority is now in [tests/linux/authority.py](../../tests/linux/authority.py), and its cases
+> are in [test_certificates.py](../../tests/linux/test_certificates.py).
+>
+> One statement below is wrong: a restart does *not* reset the time that mod_md waits after an
+> error. It only removes the files that mention it. A second restart or a reload then resets it.
+
 ## The answer
 
 mod_md gets certificates in the background, after Apache has started. The first restart only
@@ -107,7 +117,7 @@ still used its old staging data. It deletes that data at a restart after a recor
 
 - **First-run delay:** none. mod_md starts at once (`MDInitialDelay` is 0).
 - **Retry back-off:** 30 seconds, doubling, plus or minus half. It only matters after an error.
-  A restart resets it.
+  A restart does not reset it, see the note at the top.
 - **Changed `MDomain`:** correct, but harmless. mod_md sees that the certificate "does not cover all
   domains" and orders a new one. It keeps the old one until then.
 - **OCSP stapling:** off by default, and `deploy` does not turn it on.
@@ -196,12 +206,12 @@ The time between "starting" and "finished" in `job.json` is the real answer to q
 
 ## Run it again
 
+The measurements need the old code and the old laboratory, see the note at the top. The tests of the
+new code run with
+
 ```sh
-developer/2026-12-17-double-restart/reproduce/run.sh
+tests/linux/run.sh tests/linux/test_certificates.py
 ```
 
-It takes a minute after the first build and needs Podman. It prints one line for each of the pauses
-0, 5 and 10. `"ok": false` at 5 and `"ok": true` at 10 is the bug. The container has no network, and
-all packages come from Fedora. `run.sh sweep 5` repeats the main table in about half an hour. The
-other experiments are listed in the script. The last two cases in the table of other cases, and the
-run by chance, came from experiments that are not kept.
+The last two cases in the table of other cases, and the run by chance, came from experiments that
+are not kept.
