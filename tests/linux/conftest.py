@@ -138,7 +138,11 @@ class SourceRepository:
     path: Path
 
     def git(self, *args: str) -> str:
-        identity = ("-c", "user.name=Operator", "-c", "user.email=operator@example.invalid")
+        identity = (
+            "-c", "user.name=Operator", "-c", "user.email=operator@example.invalid",
+            # It runs in the background and would change files while a test compares them.
+            "-c", "maintenance.auto=false", "-c", "gc.auto=0",
+        )  # fmt: skip
         return subprocess.run(
             ["git", *identity, *args],
             cwd=self.path,

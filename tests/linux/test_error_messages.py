@@ -57,7 +57,7 @@ def test_sr21_a_failed_create_does_not_claim_that_nothing_changed(
     assert json.loads(result.stdout)["error"]["type"] == "missing_program"
     assert pwd.getpwnam("blog").pw_dir == "/home/blog"
     assert list(Path("/var/tmp").glob("deploy-*")) == []
-    assert_explained(deploy_cli(*new_site("go", source.path)), "user already exists", "clean up")
+    assert_explained(deploy_cli(*new_site("go", source.path)), "user already exists", "userdel -r blog")
 
 
 def test_sr21_a_site_whose_account_is_gone(deploy_cli, source_repository) -> None:
@@ -73,7 +73,8 @@ def test_sr21_a_full_disk_and_a_read_only_one(deploy_cli) -> None:
     assert_explained(full, "/dev/full", "the disk is full", "df -h", "not undone")
 
     # The source of deploy is mounted read-only.
-    read_only = deploy_cli("--project-dir", "/src/nosuch", *PROXY)
+    other = ("create", "proxy", "shop", "--hostname", "shop.example.invalid", *PROXY[5:])
+    read_only = deploy_cli("--project-dir", "/src/nosuch", *other)
     assert_explained(read_only, "/src/nosuch", "read-only")
 
 
@@ -93,7 +94,8 @@ def as_kris(deploy_cli):
 
     def run(*argv: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ["timeout", "--preserve-status", "--signal=INT", "3",
+            # Without --foreground, it signals the whole group too, like pressing Ctrl-C twice.
+            ["timeout", "--foreground", "--preserve-status", "--signal=INT", "3",
              sys.executable, "-m", "deploy.cli", *argv],
             cwd="/home/kris", user=account.pw_uid, group=account.pw_gid, extra_groups=[],
             env={**os.environ, "HOME": "/home/kris"}, capture_output=True, text=True,
