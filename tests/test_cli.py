@@ -333,7 +333,7 @@ def test_create_static_site_does_not_uv_sync(tmp_path, capsys) -> None:
     assert "/home/codex/site/.git" in cmdlog
     assert "/home/keks/checkout" in cmdlog
     assert "/home/keks/checkout/.git" in cmdlog
-    assert "git clone /home/codex/site /home/keks/checkout" in cmdlog
+    assert "git clone -- /home/codex/site /home/keks/checkout" in cmdlog
     assert "chmod 711 /home/keks" in cmdlog
     assert "chmod -R a+rX /home/keks/checkout" in cmdlog
     assert "uv sync" not in cmdlog
@@ -1223,7 +1223,7 @@ def test_create_wsgi_local_git_uses_checkout_and_updater(tmp_path, capsys) -> No
     assert str(source_dir.resolve() / ".git") in cmdlog
     assert "/home/demo/checkout" in cmdlog
     assert "/home/demo/checkout/.git" in cmdlog
-    assert f"git clone {source_dir.resolve()} /home/demo/checkout" in cmdlog
+    assert f"git clone -- {source_dir.resolve()} /home/demo/checkout" in cmdlog
     assert "sudo -u demo -- sh -lc 'cd /home/demo/checkout && exec " in cmdlog
     assert " sync'" in cmdlog
     assert "sudo -u demo -- sh -lc 'cd /home/demo/checkout && exec ln -sfn .venv venv'" in cmdlog

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import ProjectNotFoundError, ProjectValidationError
-from .models import DeployProject, project_from_record, project_path
+from .models import DeployProject, fragment_path, project_from_record, project_path
 from .runtime import ExecutionContext, RunMode
 
 
@@ -13,6 +13,7 @@ from .runtime import ExecutionContext, RunMode
 class ProjectSummary:
     name: str
     project_type: str
+    error: str | None = None
 
 
 @dataclass
@@ -25,7 +26,7 @@ class ProjectStore:
         return path.is_file() and not path.name.endswith(".conf")
 
     def fragment_path(self, name: str) -> Path:
-        return self._target_dir() / f"{name}.conf"
+        return fragment_path(self._target_dir(), name)
 
     def _target_dir(self) -> Path:
         if self.context is not None and self.context.mode is RunMode.CONFIGTEST:
@@ -61,8 +62,10 @@ class ProjectStore:
             path = project_path(self.project_dir, name)
         if not path.exists():
             raise ProjectNotFoundError(f"project {name} does not exist")
-        with path.open("r", encoding="utf-8") as handle:
-            record = json.load(handle)
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (ValueError, RecursionError) as exc:
+            raise ProjectValidationError(f"project {name} is not valid JSON: {exc}") from exc
         if not isinstance(record, dict):
             raise ProjectValidationError(f"project {name} is not a JSON object")
         return record
@@ -71,14 +74,13 @@ class ProjectStore:
         summaries: list[ProjectSummary] = []
         for name in self.list_names():
             try:
-                record = self.load_record(name)
-            except ProjectValidationError:
-                summaries.append(ProjectSummary(name=name, project_type="<invalid>"))
+                project = self.load(name)
+            except ProjectValidationError as exc:
+                summaries.append(
+                    ProjectSummary(name=name, project_type="<invalid>", error=str(exc))
+                )
                 continue
-            project_type = record.get("type")
-            if not isinstance(project_type, str) or not project_type:
-                project_type = "<invalid>"
-            summaries.append(ProjectSummary(name=name, project_type=project_type))
+            summaries.append(ProjectSummary(name=name, project_type=project.project_type))
         return summaries
 
     def load_supported_projects(
@@ -122,7 +124,7 @@ class ProjectStore:
             and self.context.mode is RunMode.CONFIGTEST
             and not path.exists()
         ):
-            path = self.project_dir / f"{name}.conf"
+            path = fragment_path(self.project_dir, name)
         if not path.exists():
             return None
         return path.read_text(encoding="utf-8")

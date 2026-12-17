@@ -7,6 +7,17 @@ from pathlib import Path
 from typing import Any, Literal
 
 from .errors import ProjectValidationError
+from .validation import (
+    check_binary_name,
+    check_home,
+    check_hostname,
+    check_port,
+    check_project_dir,
+    check_project_name,
+    check_service_name,
+    check_source,
+    check_username,
+)
 
 ProjectType = Literal["static_site", "redirect_site", "wsgi_site", "proxy", "custom", "go_site"]
 SourceType = Literal["git", "local_git"]
@@ -17,6 +28,10 @@ class BaseProject:
     name: str
     project_type: ProjectType
     hostname: str
+
+    def __post_init__(self) -> None:
+        check_project_name(self.name)
+        check_hostname("hostname", self.hostname)
 
     def to_record(self) -> dict[str, Any]:
         data = asdict(self)
@@ -35,10 +50,18 @@ class StaticSiteProject(BaseProject):
     managed_user: bool = True
     managed_checkout: bool = True
 
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _check_source_backed(self)
+
 
 @dataclass(frozen=True)
 class RedirectSiteProject(BaseProject):
     to_hostname: str
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        check_hostname("to_hostname", self.to_hostname)
 
 
 @dataclass(frozen=True)
@@ -51,6 +74,10 @@ class WsgiSiteProject(BaseProject):
     managed_user: bool = True
     managed_checkout: bool = True
 
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _check_source_backed(self)
+
 
 @dataclass(frozen=True)
 class ProxyProject(BaseProject):
@@ -61,6 +88,7 @@ class ProxyProject(BaseProject):
     upstream_ca_file: str | None = None
 
     def __post_init__(self) -> None:
+        super().__post_init__()
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", self.upstream_host):
             try:
                 IPv6Address(self.upstream_host.strip("[]"))
@@ -68,8 +96,7 @@ class ProxyProject(BaseProject):
                 raise ProjectValidationError("invalid field: upstream_host") from exc
             if "%" in self.upstream_host:
                 raise ProjectValidationError("invalid field: upstream_host")
-        if isinstance(self.upstream_port, bool) or not 1 <= self.upstream_port <= 65535:
-            raise ProjectValidationError("invalid field: upstream_port")
+        check_port("upstream_port", self.upstream_port)
         if self.upstream_ca_file is not None and (
             self.upstream_scheme != "https"
             or not re.fullmatch(r"/[A-Za-z0-9_./+-]+", self.upstream_ca_file)
@@ -102,6 +129,13 @@ class GoSiteProject(BaseProject):
     binary_name: str | None = None
     service_name: str | None = None
 
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _check_source_backed(self)
+        check_port("upstream_port", self.upstream_port)
+        check_binary_name(self.binary_name)
+        check_service_name(self.service_name)
+
 
 DeployProject = (
     StaticSiteProject
@@ -111,6 +145,13 @@ DeployProject = (
     | CustomProject
     | GoSiteProject
 )
+
+
+def _check_source_backed(project: StaticSiteProject | WsgiSiteProject | GoSiteProject) -> None:
+    check_source(project.source_type, project.source)
+    check_username(project.username)
+    check_home(project.home)
+    check_project_dir(project.project_dir, home=project.home)
 
 
 def project_type_to_command_name(project_type: ProjectType) -> str:
@@ -223,7 +264,7 @@ def project_from_record(record: dict[str, Any], *, name: str | None = None) -> D
             source=_source_value(record),
             username=_require_str(record, "username"),
             project_dir=_project_dir_value(record),
-            home=_optional_str(record, "home"),
+            home=_optional_str(record, "home") or None,
             managed_user=_managed_user_value(record),
             managed_checkout=_managed_checkout_value(record),
         )
@@ -248,7 +289,7 @@ def project_from_record(record: dict[str, Any], *, name: str | None = None) -> D
             source=_source_value(record),
             username=_require_str(record, "username"),
             project_dir=_project_dir_value(record),
-            home=_optional_str(record, "home"),
+            home=_optional_str(record, "home") or None,
             managed_user=_managed_user_value(record),
             managed_checkout=_managed_checkout_value(record),
         )
@@ -277,11 +318,11 @@ def project_from_record(record: dict[str, Any], *, name: str | None = None) -> D
             username=_require_str(record, "username"),
             project_dir=_project_dir_value(record),
             upstream_port=upstream_port,
-            home=_optional_str(record, "home"),
+            home=_optional_str(record, "home") or None,
             managed_user=_managed_user_value(record),
             managed_checkout=_managed_checkout_value(record),
-            binary_name=_optional_str(record, "binary_name"),
-            service_name=_optional_str(record, "service_name"),
+            binary_name=_optional_str(record, "binary_name") or None,
+            service_name=_optional_str(record, "service_name") or None,
         )
 
     upstream_port = record.get("upstream_port", record.get("port"))
@@ -303,4 +344,10 @@ def project_from_record(record: dict[str, Any], *, name: str | None = None) -> D
 
 
 def project_path(project_dir: Path, name: str) -> Path:
+    check_project_name(name)
     return project_dir / name
+
+
+def fragment_path(project_dir: Path, name: str) -> Path:
+    check_project_name(name)
+    return project_dir / f"{name}.conf"

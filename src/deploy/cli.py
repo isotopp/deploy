@@ -29,7 +29,9 @@ from .models import (
     RedirectSiteProject,
     StaticSiteProject,
     WsgiSiteProject,
+    fragment_path,
     project_from_record,
+    project_path,
 )
 from .output import dump_json
 from .project_store import ProjectStore
@@ -390,6 +392,12 @@ def show_project(
             print(f"{'NAME':<{name_width}}  TYPE")
             for summary in summaries:
                 print(f"{summary.name:<{name_width}}  {summary.project_type}")
+        for summary in summaries:
+            if summary.error is not None:
+                print(
+                    f"warning: invalid project record {summary.name}: {summary.error}",
+                    file=sys.stderr,
+                )
         return 0
 
     with reporter.step("load project") if reporter else _noop_context():
@@ -465,8 +473,8 @@ def import_project(
     options: CommonOptions,
     reporter: VerboseReporter | None = None,
 ) -> int:
-    import_path = Path(name)
-    fragment_path = Path(f"{name}.conf")
+    import_path = project_path(Path(), name)
+    import_fragment_path = fragment_path(Path(), name)
     with reporter.step("load import file") if reporter else _noop_context():
         try:
             record = json.loads(import_path.read_text(encoding="utf-8"))
@@ -496,11 +504,13 @@ def import_project(
                 f"{existing_project.project_type} -> {imported_project.project_type}"
             )
         fragment_content = (
-            fragment_path.read_text(encoding="utf-8") if fragment_path.exists() else None
+            import_fragment_path.read_text(encoding="utf-8")
+            if import_fragment_path.exists()
+            else None
         )
         if isinstance(imported_project, CustomProject) and fragment_content is None:
             raise ImportPreflightError(
-                f"custom project import requires fragment file {fragment_path}"
+                f"custom project import requires fragment file {import_fragment_path}"
             )
     import_store = ProjectStore(options.project_dir, context=options.execution)
     with reporter.step("store imported fragment") if reporter else _noop_context():

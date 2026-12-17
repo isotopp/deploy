@@ -2,6 +2,25 @@
 
 This page describes the supported project types and their expected fields.
 
+## Field Rules
+
+`deploy` checks every value before it writes a file or runs a command. The same rules apply to the command line, to records in `/etc/projects` and to imported files. "Letters" means A to Z and a to z.
+
+| Field | Rule |
+|---|---|
+| project name | Letters, digits, `.`, `_` and `-`, at most 128. Starts with a letter, digit or `_`. Does not end in `.conf` and is not `projects`. |
+| `--hostname`, `--to-hostname` | A host name such as `www.example.net`, at most 240 characters. No wildcard, underscore, trailing dot, IP address, port or path. Write international names in their `xn--` form. |
+| `--username` | Letters, digits, `.`, `_` and `-`, at most 32, with at least one letter. Starts with a letter, digit or `_`. |
+| `--home` | An absolute path, but not `/`, `/home`, `/usr`, `/var`, or anything in a system directory such as `/etc` or `/root`. |
+| `--project-dir-name` | A directory below the home, such as `checkout` or `sites/www`. |
+| `--source` with `--source-type git` | `https://host/path`, `ssh://user@host/path`, `user@host:path`, or an absolute local path. |
+| `--source` with `--source-type local_git` | A local path, absolute or relative to the current directory. No `:`, `*` or control characters, and no leading `-`. |
+| `--upstream-port` | 1 to 65535. |
+| `--binary-name` | A file in the checkout, such as `wiki` or `bin/wiki`. |
+| `--service-name` | Letters, digits, `.`, `_`, `@` and `-`, at most 128. Starts with a letter, digit or `_`. Leave out `.service`. |
+
+In `--home`, `--project-dir-name` and `--binary-name`, each part of the path consists of letters, digits, `.`, `_`, `+` and `-`, and starts with a letter, digit or `_`. This excludes `..` and hidden directories such as `.ssh`.
+
 ## Static
 
 `static` is for a source-backed static web tree served directly by Apache.

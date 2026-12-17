@@ -139,6 +139,7 @@ When migrating legacy project records:
 - do not rely on old `projectdir` except for legacy compatibility
 - set `managed_user: false`
 - set `managed_checkout: false`
+- check all values against the [field rules](04-site-types.md#field-rules); `deploy show projects` lists records that break them
 
 Example migrated adopted record:
 
