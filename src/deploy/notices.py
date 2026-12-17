@@ -1,6 +1,6 @@
-"""Tell people that Apache needs their attention, until a restart has succeeded.
+"""Tell people what is wrong with Apache, until each problem is solved.
 
-The notice is kept in a directory that only root can change. Everybody may read the message of
+The notices are kept in a directory that only root can change. Everybody may read the message of
 the day, so it has the name of the site and the next step, but nothing that Apache said.
 """
 
@@ -13,8 +13,7 @@ import shutil
 import stat
 import subprocess
 import sys
-import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
@@ -23,15 +22,15 @@ from pathlib import Path
 from socket import getfqdn
 
 from .credentials import hide_credentials
-from .errors import ApacheBusyError
 from .output import printable
 from .saved_files import replace_file
 
 STATE_DIRECTORY = Path("/var/lib/deploy")
+# See command_lock.py.
+SERVER_LOCK = STATE_DIRECTORY / "lock"
 MOTD_FILE = Path("/etc/motd.d/deploy-action-needed")
 SENDMAIL_PLACES = "/usr/sbin:/usr/lib:/usr/local/sbin"
 SEND_SECONDS = 30
-LOCK_SECONDS = 300
 MAX_FILE_SIZE = 200_000
 MAX_ERROR_LINES = 20
 MAX_LINE_LENGTH = 400
@@ -39,6 +38,8 @@ MAX_LINE_LENGTH = 400
 # Apache says the first at each start without a ServerName, and the second at each good start.
 HARMLESS = ("AH00558", "Server configured, listening on")
 HEADLINE = "ACTION NEEDED"
+# In front of another step, if Apache is down but its files are in order.
+START_FIRST = "run 'systemctl start httpd.service' to bring the sites online. Then "
 UP, DOWN, UNKNOWN = "up", "down", "unknown"
 
 
@@ -62,8 +63,28 @@ class Incident:
     remarks: tuple[str, ...] = ()
     # The configuration had the problem before the command.
     broken_before: bool = False
+    # Apache as a whole has the problem. If it starts, with whatever command, that is solved.
+    about_apache: bool = False
+    # The project record of the site.
+    record: str = ""
     # Empty if nothing keeps the notice, because deploy does not run as root.
     since: str = ""
+
+    @property
+    def slot(self) -> tuple[bool, str | None]:
+        """Two incidents with the same slot are solved by the same thing. The newer one counts."""
+        return self.about_apache, None if self.about_apache else self.site
+
+    def ends_with_any_start(self) -> bool:
+        """A site that does not exist, as after a failed `create`, has nothing left to correct."""
+        return self.about_apache or (self.site is not None and not os.path.lexists(self.record))
+
+    def _solved_when(self) -> str:
+        if self.ends_with_any_start():
+            return "a deploy command has restarted Apache successfully"
+        if self.site is None:
+            return "'deploy bootstrap-apache' has succeeded"
+        return f"a deploy command for site {self.site} has restarted Apache successfully"
 
     def headline(self) -> str:
         if self.sites == DOWN:
@@ -85,8 +106,8 @@ class Incident:
         lines.append(f"Next step: {self.next_step}")
         if self.since:
             lines.append(
-                f"Every deploy command repeats this notice of {self.since}, until a deploy "
-                "command has restarted Apache successfully."
+                f"Every deploy command repeats this notice of {self.since}, until "
+                f"{self._solved_when()}."
             )
         return "\n".join(lines)
 
@@ -95,7 +116,6 @@ class Incident:
         if self.sites == DOWN and self.site is not None:
             lines.append(f"This happened with site {self.site}.")
         lines.append(f"Next step: {self.next_step}")
-        lines.append("As root, 'deploy show projects' shows what Apache says.")
         return "\n".join(lines)
 
     def details(self) -> dict[str, object]:
@@ -123,80 +143,51 @@ def warn(text: str) -> None:
 
 
 class NoticeBoard:
-    """The notice of this server. Only root has one; for others nothing here has an effect."""
+    """The notices of this server. Only root has them; for others nothing here has an effect."""
 
     def __init__(self) -> None:
         self.incident_file = STATE_DIRECTORY / "incident.json"
         self.running_file = STATE_DIRECTORY / "running.json"
-        self._lock: int | None = None
+        self._at_work = False
 
     # While a command changes Apache's configuration ------------------------------------------
 
-    def begin(self, command: str, site: str | None) -> None:
-        """Wait for other deploy commands, and note that this one is at work.
+    def begin(self, command: str, site: str | None, record: str) -> None:
+        """Note that a command is at work. If deploy is killed, the next command finds the note.
 
-        The kernel gives the lock back if deploy is killed. The note stays then, and the next
-        command finds it.
+        The command must have the lock of the server. See command_lock.py.
         """
         if os.geteuid() != 0:
             return
+        self._at_work = True
         try:
-            _prepare_directory()
-            self._lock = os.open(
-                STATE_DIRECTORY / "lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600
-            )
-            self._wait_for_lock()
-            killed = self._killed_command()
-            if killed is not None:
-                self.raise_incident(killed)
+            prepare_directory()
             # Not asdict of an incident: at this point nothing is wrong.
-            _write_private(self.running_file, {"command": command, "site": site})
+            _write_private(self.running_file, {"command": command, "site": site, "record": record})
         except (OSError, NoticeError) as exc:
             warn(f"deploy cannot note that it is at work: {exc}")
 
-    def _wait_for_lock(self) -> None:
-        assert self._lock is not None
-        deadline = time.monotonic() + LOCK_SECONDS
-        told = False
-        while not _try_lock(self._lock):
-            if not told:
-                warn("another deploy command is changing Apache; waiting until it has finished")
-                told = True
-            if time.monotonic() > deadline:
-                raise ApacheBusyError(
-                    "another deploy command has been changing Apache for "
-                    f"{LOCK_SECONDS // 60} minutes. Look for it with 'pgrep -af deploy'. When it "
-                    "has finished, run this command again"
-                )
-            time.sleep(0.2)
-
-    def nothing_to_put_in_order(self) -> None:
-        """Apache runs with complete files, so the end of deploy would do no harm now.
-
-        The lock stays until `end`.
-        """
-        if os.geteuid() != 0:
+    def end(self) -> None:
+        """Apache runs with complete files, so from now on the end of deploy would do no harm."""
+        if not self._at_work:
             return
+        self._at_work = False
+        self._forget_command()
+
+    def report_killed_command(self) -> None:
+        """Make a notice of the note of a killed command. This needs the lock of the server."""
+        killed = self._read_note()
+        if killed is not None:
+            self.raise_incident(killed)
+            self._forget_command()
+
+    def _forget_command(self) -> None:
         try:
             self.running_file.unlink(missing_ok=True)
         except OSError as exc:
             warn(f"deploy cannot remove {self.running_file}: {exc.strerror}")
 
-    def end(self) -> None:
-        if os.geteuid() != 0:
-            return
-        try:
-            # Without the lock, the note belongs to another command.
-            if self._lock is not None and _try_lock(self._lock):
-                self.running_file.unlink(missing_ok=True)
-        except OSError as exc:
-            warn(f"deploy cannot remove {self.running_file}: {exc.strerror}")
-        finally:
-            if self._lock is not None:
-                os.close(self._lock)
-                self._lock = None
-
-    # The notice itself -----------------------------------------------------------------------
+    # The notices themselves ------------------------------------------------------------------
 
     def raise_incident(self, incident: Incident) -> Incident:
         """Keep the notice and tell everybody. A failure here never stops a rollback."""
@@ -204,19 +195,10 @@ class NoticeBoard:
             return incident
         incident = replace(incident, since=f"{datetime.now(UTC):%Y-%m-%d %H:%M} UTC")
         previous = self._load()
-        known = previous is not None and (previous.site, previous.sites) == (
-            incident.site, incident.sites,
-        )  # fmt: skip
-        try:
-            _prepare_directory()
-            _write_private(self.incident_file, asdict(incident))
-        except (OSError, NoticeError) as exc:
-            warn(f"deploy cannot keep this notice for later: {exc}")
-        try:
-            MOTD_FILE.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-            replace_file(MOTD_FILE, f"{incident.public_text()}\n".encode(), 0o644)
-        except OSError as exc:
-            warn(f"deploy cannot write the message of the day {MOTD_FILE}: {exc.strerror}")
+        known = any(
+            (old.slot, old.sites) == (incident.slot, incident.sites) for old in previous
+        )
+        self._keep(_with(previous, incident))
         _send(["logger", "--tag", "deploy", "--priority", "user.err"], incident.text().encode(),
               "the system log")  # fmt: skip
         # One mail is enough while the same problem lasts.
@@ -224,69 +206,94 @@ class NoticeBoard:
             _send_mail(incident)
         return incident
 
-    def clear(self) -> None:
-        """Apache has loaded the configuration, so the problem is solved."""
+    def apache_started(self) -> None:
+        """Apache has loaded the whole configuration. So remove the notices that this settles."""
+        self._remove(Incident.ends_with_any_start, apache_runs=True)
+
+    def succeeded(self, site: str | None) -> None:
+        """A command for `site`, or for the shared configuration, has done what it should."""
+        self._remove(lambda incident: incident.slot == (False, site))
+
+    def _remove(self, solved: Callable[[Incident], bool], *, apache_runs: bool = False) -> None:
         if os.geteuid() != 0:
             return
-        for path in (self.incident_file, MOTD_FILE):
-            try:
-                path.unlink(missing_ok=True)
-            except OSError as exc:
-                warn(f"deploy cannot remove the old notice {path}: {exc.strerror}")
+        left = [incident for incident in self._load() if not solved(incident)]
+        if apache_runs:
+            left = [
+                replace(
+                    incident, sites=UP, next_step=incident.next_step.removeprefix(START_FIRST)
+                )
+                for incident in left
+            ]
+        self._keep(left)
 
-    def open_notice(self) -> str | None:
+    def _keep(self, incidents: list[Incident]) -> None:
+        if not incidents:
+            for path in (self.incident_file, MOTD_FILE):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as exc:
+                    warn(f"deploy cannot remove the old notice {path}: {exc.strerror}")
+            return
+        try:
+            prepare_directory()
+            _write_private(
+                self.incident_file, {"notices": [asdict(incident) for incident in incidents]}
+            )
+        except (OSError, NoticeError) as exc:
+            warn(f"deploy cannot keep this notice for later: {exc}")
+        texts = [incident.public_text() for incident in incidents]
+        texts.append("As root, 'deploy show projects' shows what Apache says.\n")
+        try:
+            MOTD_FILE.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            replace_file(MOTD_FILE, "\n".join(texts).encode(), 0o644)
+        except OSError as exc:
+            warn(f"deploy cannot write the message of the day {MOTD_FILE}: {exc.strerror}")
+
+    def open_notices(self) -> list[str]:
         """Return what still needs attention, as far as this user may know it."""
         if os.geteuid() != 0:
             content = _read_file(MOTD_FILE)
             if content is None:
-                return None
+                return []
             lines = content.decode("utf-8", errors="replace").splitlines()
-            return "\n".join(printable(line) for line in lines)
+            return ["\n".join(printable(line) for line in lines)]
         try:
-            incident = self._killed_command() or self._load()
+            incidents = self._load()
+            killed = self._read_note()
+            if killed is not None and self._has_ended():
+                incidents = _with(incidents, killed)
         except OSError as exc:
             warn(f"deploy cannot read its notices in {STATE_DIRECTORY}: {exc.strerror}")
-            return None
-        return incident.text() if incident is not None else None
+            return []
+        return [incident.text() for incident in incidents]
 
-    def _load(self) -> Incident | None:
+    def _load(self) -> list[Incident]:
         record = _read_record(self.incident_file)
-        if record is None:
-            return None
-        site, remarks = record.get("site"), record.get("remarks")
-        words = {
-            key: str(record.get(key, ""))
-            for key in ("command", "situation", "next_step", "apache_error", "since")
-        }
-        return Incident(
-            **words,
-            site=site if isinstance(site, str) else None,
-            sites=DOWN if record.get("sites") == DOWN else UP if record.get("sites") == UP
-            else UNKNOWN,
-            remarks=tuple(map(str, remarks)) if isinstance(remarks, list) else (),
-            broken_before=record.get("broken_before") is True,
-        )  # fmt: skip
+        notices = record.get("notices") if record is not None else None
+        if not isinstance(notices, list):
+            return []
+        return [_incident(notice) for notice in notices if isinstance(notice, dict)]
 
-    def _killed_command(self) -> Incident | None:
-        """Find a command that ended without putting Apache in order, as after `kill -9`."""
-        record = _read_record(self.running_file)
-        if record is None:
+    def _has_ended(self) -> bool:
+        """Whether the command that wrote the note does not run any more."""
+        try:
+            fd = os.open(SERVER_LOCK, os.O_RDWR | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return False
+        try:
+            # It may have finished since the note was read.
+            return try_lock(fd) and self.running_file.exists()
+        finally:
+            os.close(fd)
+
+    def _read_note(self) -> Incident | None:
+        """Describe a command that was killed before it put Apache in order, as by `kill -9`."""
+        note = _read_record(self.running_file)
+        if note is None:
             return None
-        if self._lock is None:
-            try:
-                fd = os.open(STATE_DIRECTORY / "lock", os.O_RDWR | os.O_NOFOLLOW)
-            except FileNotFoundError:
-                return None
-            try:
-                if not _try_lock(fd):
-                    return None  # It is still at work.
-            finally:
-                os.close(fd)
-            # It may have finished between the two steps.
-            if not self.running_file.exists():
-                return None
-        command = printable(str(record.get("command")))
-        site = record.get("site")
+        command = printable(str(note.get("command")))
+        site = note.get("site")
         return Incident(
             command=command,
             site=printable(site) if isinstance(site, str) else None,
@@ -300,18 +307,42 @@ class NoticeBoard:
                 "'Syntax OK', run 'systemctl restart httpd.service'. Then run "
                 f"'deploy {command}' again."
             ),
+            record=str(note.get("record", "")),
             since="an earlier command",
         )
 
 
-def _prepare_directory() -> None:
+def _with(incidents: list[Incident], new: Incident) -> list[Incident]:
+    """Add an incident. The most urgent ones come first, then the older ones."""
+    others = [incident for incident in incidents if incident.slot != new.slot]
+    return sorted([*others, new], key=lambda incident: incident.sites != DOWN)
+
+
+def _incident(record: dict[str, object]) -> Incident:
+    site, remarks = record.get("site"), record.get("remarks")
+    words = {
+        key: str(record.get(key, ""))
+        for key in ("command", "situation", "next_step", "apache_error", "record", "since")
+    }
+    return Incident(
+        **words,
+        site=site if isinstance(site, str) else None,
+        sites=DOWN if record.get("sites") == DOWN else UP if record.get("sites") == UP
+        else UNKNOWN,
+        remarks=tuple(map(str, remarks)) if isinstance(remarks, list) else (),
+        broken_before=record.get("broken_before") is True,
+        about_apache=record.get("about_apache") is True,
+    )  # fmt: skip
+
+
+def prepare_directory() -> None:
     STATE_DIRECTORY.mkdir(mode=0o755, parents=True, exist_ok=True)
     info = STATE_DIRECTORY.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
         raise NoticeError(f"{STATE_DIRECTORY} must be a directory that only root can change")
 
 
-def _try_lock(fd: int) -> bool:
+def try_lock(fd: int) -> bool:
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:

@@ -68,7 +68,7 @@ Apache asks Let's Encrypt for one certificate with the names of all sites. It ca
 2. Otherwise wait until the new certificate is ready, at most 90 seconds.
 3. Reload Apache, so that it uses the certificate, and check that it does.
 
-`deploy` prints one line when it begins to wait and one at the end, on standard error. Other `deploy` commands wait in the meantime. You can press Ctrl-C: the site stays, and the message has the next step.
+`deploy` prints one line when it begins to wait and one at the end, on standard error. Other commands [wait in the meantime](#two-commands-at-once). You can press Ctrl-C: the site stays, and the message has the next step.
 
 `delete` and `start` do not wait. If a name is still missing then, they print a warning.
 
@@ -142,7 +142,15 @@ The notice also appears
 - in the system log: `journalctl -t deploy`
 - in one mail to the local user `root`, if the server has a `sendmail` command. To read it elsewhere, forward the mail of `root`, for example in `/etc/aliases`. `deploy` never mails your `--admin-email`.
 
-It goes away when a `deploy` command has restarted Apache successfully. If you solved the problem by hand, run `deploy restart <name>` for any site.
+Each problem has its own notice, which stays until that problem is solved:
+
+| The notice is about | It goes away when |
+|---|---|
+| Apache as a whole: it does not start, or [the problem was there before](#if-the-problem-was-there-before) | a `deploy` command has restarted Apache successfully, for any site |
+| a change of one site, also one that was killed | `create`, `adopt`, `import`, `restart` or `delete` of this site works. If the site does not exist, as after a failed `create`, any successful restart is enough. |
+| `bootstrap-apache` | `bootstrap-apache` works |
+
+`start` counts too, but only if Apache was not running. The last lines of the notice say what it waits for. If you solved the problem by hand, run `deploy restart <name>`, with the site that the notice names.
 
 ### If The Problem Was There Before
 
@@ -160,7 +168,22 @@ If you press Ctrl-C or lose the connection before Apache restarts, `deploy` puts
 
 If `deploy` is killed with `kill -9`, or the server loses power, nothing can be put back. Each file is then either old or new, never half written. After `kill -9` or a restart of the server, the next `deploy` command of root says so.
 
-Only one `deploy` command changes Apache at a time. Others wait for it, for at most five minutes.
+### Two Commands At Once
+
+Only one command changes the server at a time. Otherwise two new sites could take the same host name, or a `restart` could bring back a site that is being deleted. So `create`, `adopt`, `import`, `restart`, `start`, `delete` and `bootstrap-apache` wait until the other one has finished. This can take minutes, for example while `create` builds a site or `delete` packs a large home directory. The message names the command that is at work:
+
+```text
+warning: another deploy command is at work: 'deploy delete blog'. This one waits until that one has finished, for at most 30 minutes. You can press Ctrl-C: nothing was changed yet
+```
+
+After 30 minutes, the waiting command gives up with an error. It has changed nothing then, so you can run it again.
+
+- **`update`** only waits for commands about the same site, and only they wait for it. So a slow update of one site does not hold up the others.
+- **`import`** shows a fragment and asks its question first. Nobody waits while you read. Afterwards, it checks again whether the site still fits.
+- **`stop`** never waits, because you may have to take the server offline at once. A warning says if another command is at work. It may start Apache again, so run `stop` again after it.
+- **`show`, `logs`, `export` and previews** never wait, because they change nothing on the server.
+
+If the other command hangs, look at it in its own terminal, or find it with `pgrep -af deploy`. If you end it, read its last message.
 
 ## Show
 
@@ -349,7 +372,7 @@ deploy start wiki
 
 ## Stop
 
-`stop <name>` stops Apache, and with it every site on the server. If the configuration has a mistake, a warning says that Apache will not start again until you have corrected it.
+`stop <name>` stops Apache, and with it every site on the server. It does not [wait for other commands](#two-commands-at-once). If the configuration has a mistake, a warning says that Apache will not start again until you have corrected it.
 
 For `go` sites it also stops the service.
 
@@ -407,7 +430,8 @@ updater = ["uv", "run", "python", "-m", "mysite.build"]
 
 `create` and `update` read it from the `pyproject.toml` of the commit they just deployed.
 It runs in the checkout as the site's user, whatever its name. `update` ignores it for
-`go` sites. A site without `pyproject.toml` or without an updater is normal.
+`go` sites. It must not call `deploy` for its own site, because that would
+[wait for the end](#two-commands-at-once) of this `update`. A site without `pyproject.toml` or without an updater is normal.
 
 `deploy` stops if `pyproject.toml` is not valid TOML, is larger than 256 KiB, or is not an
 ordinary file that the site's user can read. The message names the project and the line,

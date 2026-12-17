@@ -9,6 +9,7 @@ import sys
 import tomllib
 from collections.abc import Sequence
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
@@ -25,6 +26,7 @@ from .command_handlers import (
     restart_project,
     update_project,
 )
+from .command_lock import command_lock
 from .credentials import hide_credentials
 from .error_output import ErrorReport, describe_error, print_error, print_error_document
 from .errors import (
@@ -47,7 +49,7 @@ from .models import (
     project_from_record,
     project_path,
 )
-from .notices import HEADLINE, NoticeBoard
+from .notices import NoticeBoard
 from .output import dump_json
 from .project_store import ProjectStore
 from .runtime import ExecutionContext, RunMode, VerboseReporter
@@ -644,33 +646,9 @@ def import_project(
                 f"{project_name!r} != {name!r}"
             )
         imported_project = project_from_record(record, name=name)
-        existing_project: DeployProject | None
-        try:
-            existing_project = store.load(name)
-        except ProjectNotFoundError:
-            existing_project = None
-        except ProjectValidationError as exc:
-            raise ImportPreflightError(
-                f"the stored record {project_path(store.project_dir, name)} is invalid, not the "
-                f"file you are importing: {exc}. Correct the stored record, or remove it with "
-                f"'deploy delete {name}', which leaves its account and files in place. "
-                "Then import again."
-            ) from exc
-        if (
-            existing_project is not None
-            and existing_project.project_type != imported_project.project_type
-        ):
-            raise ImportPreflightError(
-                "project type changes are not allowed: "
-                f"{existing_project.project_type} -> {imported_project.project_type}"
-            )
-        imported_project, import_warnings = check_imported_project(
-            imported_project, existing_project, options
-        )
         fragment_content = read_fragment(import_fragment_path, imported_project)
-        clash_warnings = check_changed_site(
-            imported_project, existing_project, options, fragment=fragment_content
-        )
+        # So that nobody answers a question for nothing.
+        _plan_import(imported_project, fragment_content, store, options)
     if fragment_content is not None:
         with reporter.step("confirm fragment") if reporter else _noop_context():
             if not confirm_fragment(
@@ -680,7 +658,57 @@ def import_project(
                 json_output=options.json_output,
             ):
                 return 1
-    # Everything above only reads. Everything below writes or runs commands.
+    # Everything above only reads. The question can stay open for long, so others need not wait
+    # for the answer. But then they may have changed something.
+    with command_lock(options, f"import {name}", name):
+        plan = _plan_import(imported_project, fragment_content, store, options)
+        return _import_planned_project(
+            plan, fragment_content, import_fragment_path, options, reporter=reporter
+        )
+
+
+@dataclass(frozen=True)
+class ImportPlan:
+    project: DeployProject
+    existing: DeployProject | None
+    warnings: list[str]
+
+
+def _plan_import(
+    project: DeployProject, fragment: str | None, store: ProjectStore, options: CommonOptions
+) -> ImportPlan:
+    """Compare an imported project with this server, and refuse it if it does not fit."""
+    existing: DeployProject | None
+    try:
+        existing = store.load(project.name)
+    except ProjectNotFoundError:
+        existing = None
+    except ProjectValidationError as exc:
+        raise ImportPreflightError(
+            f"the stored record {project_path(store.project_dir, project.name)} is invalid, not "
+            f"the file you are importing: {exc}. Correct the stored record, or remove it with "
+            f"'deploy delete {project.name}', which leaves its account and files in place. "
+            "Then import again."
+        ) from exc
+    if existing is not None and existing.project_type != project.project_type:
+        raise ImportPreflightError(
+            "project type changes are not allowed: "
+            f"{existing.project_type} -> {project.project_type}"
+        )
+    project, warnings = check_imported_project(project, existing, options)
+    clash_warnings = check_changed_site(project, existing, options, fragment=fragment)
+    return ImportPlan(project, existing, [*warnings, *clash_warnings])
+
+
+def _import_planned_project(
+    plan: ImportPlan,
+    fragment_content: str | None,
+    import_fragment_path: Path,
+    options: CommonOptions,
+    *,
+    reporter: VerboseReporter | None = None,
+) -> int:
+    name = plan.project.name
     import_store = ProjectStore(options.project_dir, context=options.execution)
     with ApacheChange(
         options,
@@ -692,28 +720,28 @@ def import_project(
             fragment_file: Path | None = None
             if fragment_content is not None:
                 fragment_file = import_store.save_fragment(name, fragment_content)
-            elif existing_project is not None:
+            elif plan.existing is not None:
                 import_store.delete_fragment(name)
         with reporter.step("write apache state") if reporter else _noop_context():
             written, warnings = write_apache_state(
-                imported_project,
+                plan.project,
                 options=options,
                 store=import_store,
-                previous=existing_project,
+                previous=plan.existing,
             )
-            warnings = [*import_warnings, *clash_warnings, *warnings]
+            warnings = [*plan.warnings, *warnings]
         with reporter.step("check apache config") if reporter else _noop_context():
             change.check()
         with reporter.step("restart httpd") if reporter else _noop_context():
             warnings.extend(change.restart())
-    site_config = render_site_config(imported_project, fragment_content=fragment_content)
+    site_config = render_site_config(plan.project, fragment_content=fragment_content)
     if options.json_output:
         print(
             dump_json(
                 {
                     "phase": "import",
                     "mode": options.execution.mode.value,
-                    "project": imported_project,
+                    "project": plan.project,
                     "written": written,
                     "fragment_file": fragment_file,
                     "apache_site": site_config,
@@ -755,6 +783,23 @@ class _noop_context:
 
 def run_command(args: argparse.Namespace) -> int:
     options = common_options(args)
+    if args.command not in CHANGING_COMMANDS or args.command == "import":
+        # `import` takes the lock itself, after it has asked its question.
+        return _run_command(args, options)
+    kind, name = getattr(args, "project_type", None), getattr(args, "name", None)
+    with command_lock(
+        options,
+        " ".join(filter(None, (args.command, kind, name))),
+        name,
+        # It changes only the checkout and the service of one site.
+        server=args.command != "update",
+        # Somebody may have to take the server offline at once.
+        wait=args.command != "stop",
+    ):
+        return _run_command(args, options)
+
+
+def _run_command(args: argparse.Namespace, options: CommonOptions) -> int:
     store = ProjectStore(options.project_dir)
 
     if args.command == "show":
@@ -897,7 +942,7 @@ def run(argv: Sequence[str] | None = None) -> int:
         changing = changes_server(args)
         if args.command == "logs":
             # It runs until somebody stops it, so the end would be too late.
-            repeat_notice(None)
+            repeat_notices(None)
         status = run_command(args)
         sys.stdout.flush()
         return status
@@ -925,18 +970,17 @@ def run(argv: Sequence[str] | None = None) -> int:
         print_error(report, exc if verbose else None, json_output=json_output, mode=mode)
         return 1
     finally:
-        repeat_notice(report)
+        repeat_notices(report)
         _drop_unwritable_output()
 
 
-def repeat_notice(report: ErrorReport | None) -> None:
-    """Show the notice of an earlier command, unless `report` has just shown one."""
-    if report is not None and any(note.startswith(HEADLINE) for note in report.notes):
-        return
-    notice = NoticeBoard().open_notice()
-    if notice is not None:
-        with suppress(OSError):
-            print(notice, file=sys.stderr, flush=True)
+def repeat_notices(report: ErrorReport | None) -> None:
+    """Show the notices of earlier commands. `report` may have shown the one of this command."""
+    shown = report.notes if report is not None else ()
+    for notice in NoticeBoard().open_notices():
+        if notice not in shown:
+            with suppress(OSError):
+                print(notice, file=sys.stderr, flush=True)
 
 
 def _drop_unwritable_output() -> None:
