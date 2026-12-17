@@ -206,6 +206,7 @@ def build_parser() -> argparse.ArgumentParser:
     static_parser.add_argument("--username", required=True)
     static_parser.add_argument("--project-dir-name", default=None)
     static_parser.add_argument("--home", default=None)
+    add_directory_listing_arg(static_parser)
 
     adopt_static_parser = adopt_subparsers.add_parser(
         "static",
@@ -217,6 +218,7 @@ def build_parser() -> argparse.ArgumentParser:
     adopt_static_parser.add_argument("--username", required=True)
     adopt_static_parser.add_argument("--project-dir-name", default=None)
     adopt_static_parser.add_argument("--home", default=None)
+    add_directory_listing_arg(adopt_static_parser)
 
     wsgi_parser = create_subparsers.add_parser(
         "wsgi",
@@ -271,6 +273,14 @@ def build_parser() -> argparse.ArgumentParser:
 def add_common_create_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("name")
     parser.add_argument("--hostname", required=True)
+
+
+def add_directory_listing_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--directory-listing",
+        action="store_true",
+        help="let visitors list directories that have no index.html (default: off)",
+    )
 
 
 def common_options(args: argparse.Namespace) -> CommonOptions:
@@ -343,6 +353,7 @@ def build_project_from_args(args: argparse.Namespace) -> DeployProject:
             home=args.home,
             managed_user=args.command != "adopt",
             managed_checkout=args.command != "adopt",
+            directory_listing=args.directory_listing,
         )
     if args.project_type == "wsgi":
         return WsgiSiteProject(
@@ -421,6 +432,8 @@ def show_project(
     print(f"project: {project.name}")
     print(f"type: {project.project_type}")
     print(f"hostname: {project.hostname}")
+    if isinstance(project, StaticSiteProject):
+        print(f"directory listing: {'on' if project.directory_listing else 'off'}")
     print()
     if fragment_content is not None:
         print("fragment:")
