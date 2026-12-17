@@ -2,7 +2,7 @@
 
 Status: **approved** as a whole set on 2026-12-17; T-18
 retired, T-15 extended, T-22 and T-23 added to the first release, and
-T-24 and T-25 added to the second by the operator the same day. Derived from the approved
+T-24 to T-26 added to the second by the operator the same day. Derived from the approved
 [user stories](user-stories.md) and the [security review](security-review.md).
 
 - Integration branch: `claude/security-review-deploy-helper-5f461f`
@@ -34,6 +34,7 @@ flowchart TB
   T23["T-23: Store full paths of local sources"]
   T24["T-24: Refuse dotfiles everywhere"]
   T25["T-25: Wait for the certificate"]
+  T26["T-26: Write a changelog"]
   T01 --> T02
   T01 --> T03
   T01 --> T04
@@ -76,12 +77,14 @@ flowchart TB
   T24 --> T21
   T15 --> T25
   T25 --> T21
+  T15 --> T26
+  T25 --> T26
 
   classDef done fill:#2da44e,stroke:#116329,color:#ffffff,stroke-width:1px
   classDef inflight fill:#f5b942,stroke:#7d4e00,color:#000000,stroke-width:4px
   classDef todo fill:#cf222e,stroke:#82071e,color:#ffffff,stroke-width:2px,stroke-dasharray:6 4
   class T01,T02,T03,T04,T05,T06,T07,T08,T09,T10,T11,T12,T13,T14,T16,T17,T19,T20,T22,T23,T24 done
-  class T15 inflight
+  class T15,T26 inflight
   class T21,T25 todo
 ```
 
@@ -113,6 +116,7 @@ flowchart TB
 | 🟢 [T-23: Store full paths of local sources](#t-23) | [T-03](#t-03), [T-05](#t-05) | `88e8e77` |
 | 🟢 [T-24: Refuse dotfiles everywhere](#t-24) | [T-02](#t-02), [T-08](#t-08) | `2f23818` |
 | 🟥 [T-25: Wait for the certificate](#t-25) | [T-15](#t-15) | |
+| 🔶 [T-26: Write a changelog](#t-26) | [T-15](#t-15), [T-25](#t-25) | |
 
 ## Shared requirements
 
@@ -523,6 +527,22 @@ A new site has its certificate when `deploy` says that it is ready.
 - Ctrl-C while waiting leaves Apache running with the new configuration, and says what to do.
 
 **Evidence:** Tests with real Apache and the test certificate authority of the diagnosis: fast, slow and refusing, with one and several new sites in a row, and a removed site. A check with systemd for the start limit. The documentation says what cannot be tested without Let's Encrypt.
+
+<a id="t-26"></a>
+
+### T-26: Write a changelog
+
+Stories: none. The operator asked for it. Prerequisites: [T-15](#t-15),
+[T-25](#t-25), for the entries about them; the rest can be written before.
+
+An operator sees at a glance what a new version changes.
+
+- `CHANGELOG.md` in the top directory summarizes what 1.1.0 changed since 1.0.5, and what 2.0.0 changes since 1.1.0, newest version first.
+- It names the security problems that each version fixes, what operators must do, and changes that can break scripts.
+- It is short and links to the [upgrade guide](../../docs/06-upgrading-from-1.0.5.md) for the steps instead of repeating them.
+- `README.md` links to it.
+
+**Evidence:** Each entry is checked against the differences between the versions, and each ticket of a release is covered or left out on purpose. Links are checked.
 
 ## Notes
 
