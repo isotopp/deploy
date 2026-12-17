@@ -178,6 +178,31 @@ its comment too. `deploy delete` compares it before it removes an account:
 usermod -c 'Website owner www.example.net' blog
 ```
 
+### Sources Without A Full Path
+
+A Git tree on this server should be named by its full path, such as
+`/home/kris/Source/blog`. Version 1.0.5 also stored paths such as `../blog` or `~/blog`.
+They lead somewhere else if you run `deploy` from another directory or as another user.
+`deploy` still accepts such a record, so check the projects that `deploy show projects`
+lists:
+
+```sh
+grep '"source":' /etc/projects/*
+```
+
+A path must start with `/`. Addresses such as `https://...` and `git@github.com:...` are
+fine. Where a path does not start with `/`, write the full path into `"source"` in
+`/etc/projects/<name>`. The checkout remembers which path was used before:
+
+```sh
+sudo -H -u blog git -C /home/blog/checkout remote get-url origin
+```
+
+Do this before you update the site. `deploy update` still works with an old path, but it
+prints a warning with the path that it uses, and the checkout then remembers that one.
+
+### Apply The Corrections
+
 When `deploy show projects` prints no more warnings, apply each changed record. This also
 restarts Apache:
 
@@ -342,6 +367,11 @@ for a private key, `chmod 700` for the home of a person.
   [Local Source Trees](03-site-lifecycle.md#local-source-trees) has the details.
 - **The updater** comes from the commit that was just pulled, not from the one before. If
   `pyproject.toml` cannot be read, `deploy` stops. See [Updater](03-site-lifecycle.md#updater).
+- **Full paths for Git trees on this server.** `create` and `adopt` still accept a path such
+  as `../blog` or `~/blog`, but store the full path. `import` refuses it.
+- **`adopt` refuses system accounts**, as `import` does: `root`, `apache`, and every account
+  whose user ID is not in the range for normal users. Sites that you adopted earlier keep
+  working.
 - **`import`** wants an existing normal account and checkout, and shows you the fragment of
   a `custom` project before it installs it. See [Import](03-site-lifecycle.md#import).
 
@@ -353,6 +383,10 @@ for a private key, `chmod 700` for the home of a person.
 - **`import` of a `static`, `wsgi` or `go` site** fails unless the account and the checkout
   exist. The account must have a normal user ID. On a new server, use `create`, or prepare
   both first. `import` also ignores `managed_user` and `managed_checkout` in the file.
+- **`import` needs the full path** of a Git tree on this server. Correct `source` in files
+  that you exported with 1.0.5.
+- **`adopt`** fails for accounts outside the range `UID_MIN` to `UID_MAX` in
+  `/etc/login.defs`. `--dry-run` and `--configtest` refuse only `root` and `apache`.
 - **`bootstrap-apache`** still does not check the configuration or restart Apache. A script
   must do both, or the new rules have no effect:
 

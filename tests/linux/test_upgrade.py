@@ -162,6 +162,9 @@ def test_the_documented_upgrade_repairs_a_server_made_by_1_0_5(old_server, guide
     record = json.loads(RECORD.read_text(encoding="utf-8"))
     RECORD.write_text(json.dumps({**record, "to_hostname": "www.example.net"}), encoding="utf-8")
     assert guide.follow("deploy show projects").stderr == ""
+    assert str(SOURCE) in guide.succeed("grep '\"source\":' /etc/projects/*")
+    origin = guide.succeed("sudo -H -u blog git -C /home/blog/checkout remote get-url origin")
+    assert origin == f"{SOURCE}\n"
     guide.succeed("deploy restart shortlink")
 
     # Step 5: repair the operator's own repository.
