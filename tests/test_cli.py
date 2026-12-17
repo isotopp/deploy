@@ -129,6 +129,7 @@ def test_import_writes_project_and_fragment(tmp_path, monkeypatch, capsys) -> No
             str(project_dir),
             "import",
             "kris",
+            "--accept-fragment",
         ]
     )
 

@@ -26,7 +26,7 @@ For a `custom` project, `show` also includes the stored config fragment.
 
 `export <name>` writes the project JSON to `./<name>`.
 
-If the project has a fragment, it also writes `./<name>.conf`.
+For a `custom` project it also writes the fragment to `./<name>.conf`. Other types do not use a fragment. If an older version of `deploy` stored one for them, `export` leaves it out and prints a warning.
 
 Example:
 
@@ -38,13 +38,11 @@ deploy export wiki
 This produces:
 
 - `/root/wiki`
-- `/root/wiki.conf` if the project has a fragment
+- `/root/wiki.conf` if `wiki` is a `custom` project
 
 ## Import
 
-`import <name>` reads `./<name>` and optional `./<name>.conf`, validates the project definition, writes it to `/etc/projects`, regenerates Apache/TLS state, and restarts Apache.
-
-Import rejects project type changes for an existing project record.
+`import <name>` reads `./<name>` and, for a `custom` project, its fragment `./<name>.conf`. It checks them, writes them to `/etc/projects`, regenerates Apache/TLS state, and restarts Apache. If a check fails or you decline, nothing is changed.
 
 Examples:
 
@@ -53,6 +51,38 @@ cd /root
 deploy import wiki
 deploy --configtest /root/testconfig import wiki
 ```
+
+### Accounts and directories
+
+For `static`, `wsgi` and `go` sites, `import` makes the same checks as `adopt`. The account must exist, its home must match, and the checkout must be there. If the file names no `home`, the home of the account is used.
+
+The account must also be a normal user. `root`, `apache` and every account outside the range `UID_MIN` to `UID_MAX` in `/etc/login.defs` are refused. Without that file the range is 1000 to 60000.
+
+`--dry-run` and `--configtest` may run on another machine, so they do not look at its accounts and directories. They refuse `root` and `apache` by name and print a warning about what was not checked.
+
+### Fragments
+
+A fragment becomes part of the Apache configuration. **It can do anything on the server, including running programs as root.** Import one only if you understand every line.
+
+`import` shows the fragment and asks for confirmation. The default answer is no. Control characters and other characters that could hide text are shown as codes such as `\x1b`. What you see is what is installed, even if the file changes while you read.
+
+Without a terminal, or with `--json`, `import` shows the fragment and stops. Read it, then repeat the command with `--accept-fragment`:
+
+```sh
+deploy --json import wiki --accept-fragment
+```
+
+The same rules apply with `--dry-run` and `--configtest`.
+
+A file `./<name>.conf` beside any other project type is refused. Find out why it is there, then move it away.
+
+### Existing projects
+
+An import cannot change the type of an existing project.
+
+The fields `managed_user` and `managed_checkout` in the file are ignored. They decide whether `delete` may remove the account. A new project is never marked as managed. An existing project keeps its values, unless the import changes its account, home or directory. Then it is no longer managed, and a warning says so. `delete` leaves the accounts and their files alone, so remove them by hand if you do not need them.
+
+If the stored record is [invalid](#invalid-records), `import` refuses to replace it and says what to do.
 
 ## Restart
 
