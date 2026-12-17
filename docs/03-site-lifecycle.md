@@ -141,7 +141,10 @@ For most sites:
 For `go` sites:
 
 - Apache logs
-- `journalctl -u <service>.service -f`
+- `journalctl -u <service>.service -f`, shown at the same time
+
+Press Ctrl-C to stop. If one of the programs cannot start or ends by itself,
+`deploy` stops the other one too.
 
 Examples:
 
