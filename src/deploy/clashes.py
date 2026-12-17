@@ -19,7 +19,6 @@ from .errors import DeployError, ProjectNotFoundError, ProjectValidationError, S
 from .fs import FileSystem
 from .models import DeployProject
 from .project_store import ProjectStore
-from .runtime import RunMode
 
 
 @dataclass(frozen=True)
@@ -202,7 +201,7 @@ def release_site_file(
                 ]
             warnings = []
         else:
-            keep = file_system.write_text(
+            keep = file_system.replace_text(
                 options.apache_sites_dir / f"{other.hostname}.conf",
                 site_content(other.project, options),
             )
@@ -214,9 +213,7 @@ def release_site_file(
         warnings = []
     if keep is not None and (keep == path or _same_file(keep, path)):
         return None, warnings
-    if options.execution.mode is not RunMode.DRY_RUN:
-        path.unlink(missing_ok=True)
-    return path, warnings
+    return file_system.remove(options.apache_sites_dir / f"{hostname}.conf"), warnings
 
 
 def _store(options: CommonOptions) -> ProjectStore:

@@ -9,6 +9,7 @@ from pathlib import Path
 from .command_common import CommonOptions, source_backed_home
 from .errors import ImportPreflightError
 from .models import CustomProject, DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
+from .output import printable
 from .runtime import RunMode
 from .service_units import UnitOwner, check_existing_unit, missing_unit_warning
 from .source_backed import ensure_adoptable_source_backed_target, managed_user_gecos
@@ -148,8 +149,8 @@ def confirm_fragment(path: Path, content: str, *, accepted: bool, json_output: b
 
 def _show_fragment(path: Path, content: str) -> None:
     lines = content.removesuffix("\n").split("\n")
-    shown = [_printable(line) for line in lines]
-    source = _printable(str(path.resolve()))
+    shown = [printable(line) for line in lines]
+    source = printable(str(path.resolve()))
     print(f"Apache fragment {source}, lines: {len(lines)}", file=sys.stderr)
     for number, line in enumerate(shown, start=1):
         print(f"{number:>5} | {line}", file=sys.stderr)
@@ -164,12 +165,4 @@ def _show_fragment(path: Path, content: str) -> None:
         "including running programs as root.\n"
         "Import it only if you understand every line.",
         file=sys.stderr,
-    )
-
-
-def _printable(text: str) -> str:
-    """Escape what a terminal would obey, hide or draw as another character."""
-    return "".join(
-        character if " " <= character <= "~" else ascii(character)[1:-1]
-        for character in text.replace("\t", "    ")
     )

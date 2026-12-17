@@ -521,8 +521,8 @@ def test_delete_of_an_invalid_record_leaves_account_and_service(
     assert not record.exists()
     assert not fragment.exists()
     assert not site_file.exists()
-    commands = [line for line in host.cmdlog().splitlines() if line.startswith("systemctl")]
-    assert host.cmdlog().splitlines()[3:] == commands
+    check, *commands = host.cmdlog().splitlines()[3:]
+    assert check == "apachectl configtest"
     assert commands and all(line.endswith(" httpd.service") for line in commands)
     report = json.loads(capsys.readouterr().out)
     assert report["project"] is None

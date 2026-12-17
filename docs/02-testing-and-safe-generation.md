@@ -111,6 +111,7 @@ messages of `git` or `systemctl` appear above it.
 | 1 | It failed, or you declined the question of `import`. |
 | 2 | The arguments are wrong, for example a missing option. |
 | 130 | You pressed Ctrl-C. |
+| 129, 143 | The connection was lost (SIGHUP), or another program ended `deploy` (SIGTERM). |
 | 141 | The program that read the output ended early, as in `deploy show wiki \| head -1`. |
 
 `--verbose` also prints the Python traceback, which helps developers. Passwords and tokens in
@@ -151,6 +152,16 @@ Check the exit status first, then `error.type`. The words in `message` and `note
 in any version. `mode` is `live`, `dry_run` or `configtest`, or `null` if the arguments were
 wrong.
 
+If Apache refuses a change or does not start, `error` also has an object `apache`:
+
+| Field | Meaning |
+|---|---|
+| `site` | The project, or `null` for `bootstrap-apache`. |
+| `apache_running` | Whether Apache runs now, and with it all sites. `null` if `deploy` cannot find out. |
+| `broken_before` | `true` if Apache has the problem without this command too. |
+| `apache_error` | What Apache said. |
+| `next_step` | What a person should do. |
+
 | `type` | Meaning |
 |---|---|
 | `usage` | The arguments are wrong. Exit status 2. |
@@ -162,6 +173,9 @@ wrong.
 | `site_clash` | A name, host name, port or account is [in use](03-site-lifecycle.md#names-and-ports-in-use). |
 | `service_unit` | The service belongs to the system or to another site, cannot be replaced, or does not keep running with `--confine`. |
 | `backup` | `delete` could not save the data of a site, so it kept the account and its files. |
+| `apache_config` | Apache refuses the configuration. The files are as before, and Apache was [left alone](03-site-lifecycle.md#if-apache-refuses-a-change). |
+| `apache_start` | Apache did not start after the change. The files are as before. `apache_running` says whether Apache runs again. |
+| `apache_busy` | Another `deploy` command did not finish its change of Apache for five minutes. |
 | `source_repository` | The local Git tree cannot be used. |
 | `site_file` | A file in the site's checkout cannot be used, such as `pyproject.toml`. |
 | `settings` | `/etc/deploy/config.json` is missing a value or damaged. |
@@ -178,8 +192,9 @@ Later versions may add more types.
 
 ### After A Failed Command
 
-`deploy` works step by step and does not undo the steps before an error. First correct what
-the message names. Then:
+`deploy` puts the project record and the files of Apache back if a step fails before Apache was
+restarted, or if Apache [refuses the change](03-site-lifecycle.md#if-apache-refuses-a-change). It
+does not undo other steps, such as a new account. First correct what the message names. Then:
 
 - **`import`, `restart`, `start`, `stop`, `update`, `bootstrap-apache`:** run the same command
   again.
@@ -187,9 +202,9 @@ the message names. Then:
   `deploy restart <name>` instead.
 - **`delete`:** run it again. It removes the project record last, so this works until everything
   is gone. [Delete](03-site-lifecycle.md#delete) explains what is saved, and when.
-- **`create`:** run it again. If it says that the project exists already, the site is complete,
-  so run `deploy restart <name>` instead. If it says that the user exists already, an earlier
-  `create` may have left the account behind. The message then has the command that removes it.
+- **`create`:** the message says what is left, such as the account, and has the command that
+  removes it. Do that, then run `create` again. If it says that the project exists already, the
+  site is complete, so run `deploy restart <name>` instead.
 
 Removing an account deletes all its files. So before you do it by hand, make sure that `deploy`
 made it for this site. The output of this command must contain `Website owner`, followed by the host name of the
@@ -291,6 +306,6 @@ from `tests/linux/conftest.py` are available:
   are put back after each test.
 - `old_deploy_cli(...)` does the same with version 1.0.5.
 - `systemctl.calls()` lists the calls `deploy` made to a stub `systemctl`, which
-  always succeeds. The container runs no systemd.
+  always succeeds. The container runs no systemd. `apachectl configtest` is the real one.
 - `source_repository({"index.html": "hello"})` creates a Git repository under
   `/srv`. Use its `path`, `commit({...})` and `git(...)` to change it.

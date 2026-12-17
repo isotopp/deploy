@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import pwd
 import sys
-import time
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from .apache import render_site_config
 from .apache_bootstrap import run_bootstrap
+from .apache_change import ApacheChange, ApacheService
 from .apache_state import write_apache_state, write_tls_state_excluding
 from .backups import manual_removal_advice
 from .clashes import (
@@ -19,6 +22,7 @@ from .clashes import (
 from .command_common import CommonOptions, prepare_project_for_adopt, prepare_project_for_create
 from .credentials import hide_credentials
 from .errors import (
+    ApacheConfigError,
     BackupError,
     CommandExecutionError,
     ProjectNotFoundError,
@@ -27,11 +31,12 @@ from .errors import (
 from .fs import FileSystem, read_text
 from .gitops import build_update_plan, local_git_source
 from .models import CustomProject, DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
+from .notices import warn
 from .output import dump_json
 from .project_store import ProjectStore
 from .runner import CommandResult, CommandRunner
-from .runtime import RunMode
-from .service_limits import confine_service, plan_confinement, saved_unit_path
+from .runtime import RunMode, shell_join
+from .service_limits import Confinement, confine_service, plan_confinement, saved_unit_path
 from .service_units import (
     ServiceUnit,
     UnitOwner,
@@ -69,49 +74,18 @@ from .systemd import (
 from .validation import check_project_name, is_hostname
 
 
-def _pause_before_second_restart(options: CommonOptions) -> None:
-    reporter = options.execution.reporter
-    if reporter is not None:
-        with reporter.step("pause before second restart"):
-            if options.execution.mode is RunMode.LIVE:
-                time.sleep(5)
-        return
-    if options.execution.mode is RunMode.LIVE:
-        time.sleep(5)
-
-
-def restart_httpd(options: CommonOptions, *, force: bool = False) -> list[str]:
-    runner = CommandRunner(options.execution)
-    warnings: list[str] = []
-    # mod_md may provision a certificate on the first restart cycle and only
-    # activate it on the second cycle, so this double restart is intentional.
-    # Apache is killed before each restart so long-lived connections, such as
-    # WebSockets, cannot delay its graceful shutdown until systemd times out.
-    commands = [
-        ["systemctl", "kill", "--kill-whom=all", "--signal=SIGKILL", "httpd.service"],
-        ["systemctl", "restart", "httpd.service"],
-        ["systemctl", "kill", "--kill-whom=all", "--signal=SIGKILL", "httpd.service"],
-        ["systemctl", "restart", "httpd.service"],
-        ["systemctl", "--no-pager", "status", "httpd.service"],
-    ]
-    for index, command in enumerate(commands):
-        result = runner.run(command, check=not force)
-        if force:
-            warnings.extend(_forced_command_warnings(result))
-        if index == 1:
-            _pause_before_second_restart(options)
-    return warnings
-
-
-def start_httpd(options: CommonOptions) -> None:
-    runner = CommandRunner(options.execution)
-    runner.run(["systemctl", "start", "httpd.service"])
-    runner.run(["systemctl", "--no-pager", "status", "httpd.service"])
-
-
 def stop_httpd(options: CommonOptions) -> None:
-    runner = CommandRunner(options.execution)
-    runner.run(["systemctl", "stop", "httpd.service"])
+    # Never refuse: somebody may have to take the server offline just because of a mistake.
+    try:
+        failure = ApacheService(options).check()
+    except CommandExecutionError:
+        failure = None  # Without the program, nobody can tell.
+    if failure is not None:
+        warn(
+            "Apache's configuration has a mistake. Apache will not start again until you have "
+            f"corrected it. Apache says:\n{failure.error}"
+        )
+    CommandRunner(options.execution).run(["systemctl", "stop", "httpd.service"])
 
 
 def _forced_command_warnings(result: CommandResult) -> list[str]:
@@ -213,14 +187,78 @@ def create_project(project: DeployProject, options: CommonOptions) -> int:
         if isinstance(project, GoSiteProject):
             ensure_unit_can_be_written(project, options)
         ensure_fresh_source_backed_target(project, options)
+    if isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
+        # A problem that is there already must not cost an account that has to be removed again.
+        with reporter.step("check apache config") if reporter else _noop_context():
+            with ApacheChange(options, _create_command(project), project.name) as change:
+                change.check()
+    with _telling_what_is_left(project, options):
+        return _create_checked_project(project, options, fragment, clash_warnings)
+
+
+def _create_command(project: DeployProject) -> str:
+    return f"create {project.project_type.removesuffix('_site')} {project.name}"
+
+
+@contextmanager
+def _telling_what_is_left(project: DeployProject, options: CommonOptions) -> Generator[None]:
+    try:
+        yield
+    except ApacheConfigError:
+        raise  # Its notice says it.
+    except (Exception, KeyboardInterrupt) as exc:
+        for line in _left_by_create(project, options):
+            exc.add_note(line)
+        raise
+
+
+def _left_by_create(project: DeployProject, options: CommonOptions) -> list[str]:
+    """Look for what a failed `create` made. Before it, none of this existed."""
+    if options.execution.mode is not RunMode.LIVE or not isinstance(
+        project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)
+    ):
+        return []
+    things: list[str] = []
+    commands: list[str] = []
+    if isinstance(project, GoSiteProject):
+        unit, unit_path = go_site_service_unit_name(project), go_site_service_unit_path(project)
+        if unit_path.exists():
+            things.append(f"the service {unit}")
+            commands += [
+                shell_join(["systemctl", "disable", "--now", unit]),
+                shell_join(["rm", str(unit_path)]),
+                "systemctl daemon-reload",
+            ]
+    try:
+        account_home = pwd.getpwnam(project.username).pw_dir
+    except KeyError:
+        pass
+    else:
+        things.append(f"the account {project.username} with its files in {account_home}")
+        commands.append(shell_join(["userdel", "-r", project.username]))
+        if project.home is not None and project.home != account_home:
+            things.append(f"the directory {project.home}")
+            commands.append(shell_join(["rm", "-rf", project.home]))
+    if not things:
+        return []
+    return [
+        f"This create left {', '.join(things)}. To remove this before you try again, run: "
+        f"{' && '.join(commands)}"
+    ]
+
+
+def _create_checked_project(
+    project: DeployProject,
+    options: CommonOptions,
+    fragment: str | None,
+    clash_warnings: list[str],
+) -> int:
+    reporter = options.execution.reporter
     with reporter.step("provision source-backed project") if reporter else _noop_context():
         provision_source_backed_project(project, options)
     store = ProjectStore(options.project_dir, context=options.execution)
     fragment_file: Path | None = None
     systemd_unit_file: Path | None = None
-    if fragment is not None:
-        with reporter.step("store custom fragment") if reporter else _noop_context():
-            fragment_file = store.save_fragment(project.name, fragment)
     if isinstance(project, GoSiteProject):
         with reporter.step("build go binary") if reporter else _noop_context():
             _build_go_site_binary(project, options)
@@ -228,11 +266,23 @@ def create_project(project: DeployProject, options: CommonOptions) -> int:
             systemd_unit_file = _write_go_site_systemd_unit(project, options)
         with reporter.step("enable and start go service") if reporter else _noop_context():
             _enable_and_start_go_site_service(project, options)
-    with reporter.step("write apache state") if reporter else _noop_context():
-        written, warnings = write_apache_state(project, options=options, store=store)
-        warnings = [*clash_warnings, *warnings]
-    with reporter.step("restart httpd") if reporter else _noop_context():
-        restart_httpd(options)
+    with ApacheChange(
+        options,
+        _create_command(project),
+        project.name,
+        fragment=options.config_file if fragment is not None else None,
+        left_behind=lambda: _left_by_create(project, options),
+    ) as change:
+        if fragment is not None:
+            with reporter.step("store custom fragment") if reporter else _noop_context():
+                fragment_file = store.save_fragment(project.name, fragment)
+        with reporter.step("write apache state") if reporter else _noop_context():
+            written, warnings = write_apache_state(project, options=options, store=store)
+            warnings = [*clash_warnings, *warnings]
+        with reporter.step("check apache config") if reporter else _noop_context():
+            change.check()
+        with reporter.step("restart httpd") if reporter else _noop_context():
+            change.restart()
     site_config = render_site_config(project, fragment_content=store.load_fragment(project.name))
     if options.json_output:
         print(
@@ -279,11 +329,15 @@ def adopt_project(project: DeployProject, options: CommonOptions) -> int:
             if unit.owner is UnitOwner.NOBODY:
                 unit_warnings.append(missing_unit_warning(project, unit))
     store = ProjectStore(options.project_dir, context=options.execution)
-    with reporter.step("write apache state") if reporter else _noop_context():
-        written, warnings = write_apache_state(project, options=options, store=store)
-        warnings = [*clash_warnings, *unit_warnings, *warnings]
-    with reporter.step("restart httpd") if reporter else _noop_context():
-        restart_httpd(options)
+    command = _create_command(project).replace("create", "adopt", 1)
+    with ApacheChange(options, command, project.name) as change:
+        with reporter.step("write apache state") if reporter else _noop_context():
+            written, warnings = write_apache_state(project, options=options, store=store)
+            warnings = [*clash_warnings, *unit_warnings, *warnings]
+        with reporter.step("check apache config") if reporter else _noop_context():
+            change.check()
+        with reporter.step("restart httpd") if reporter else _noop_context():
+            change.restart()
     site_config = render_site_config(project, fragment_content=store.load_fragment(project.name))
     if options.json_output:
         print(
@@ -321,20 +375,29 @@ def restart_project(name: str, options: CommonOptions, *, confine: bool = False)
             ensure_unit_can_be_controlled(project, options, "restart")
     # Refuses before anything is written.
     new_limits = plan_confinement(project, options) if confine else None
-    with reporter.step("write apache state") if reporter else _noop_context():
-        written, warnings = write_apache_state(project, options=options, store=store)
-        warnings = [*existing_clash_warnings(project, options), *warnings]
-    if isinstance(project, GoSiteProject):
-        with reporter.step("restart go service") if reporter else _noop_context():
-            if new_limits is not None:
-                unit_files, unit_warnings = confine_service(new_limits, options)
-                written.update(unit_files)
-                warnings = [*unit_warnings, *warnings]
-            else:
-                runner = CommandRunner(options.execution)
-                runner.run(["systemctl", "restart", go_site_service_unit_name(project)])
-    with reporter.step("restart httpd") if reporter else _noop_context():
-        restart_httpd(options)
+    with ApacheChange(
+        options,
+        f"restart {name} --confine" if confine else f"restart {name}",
+        name,
+        fragment=_stored_fragment(project, store),
+        left_behind=lambda: _left_by_confine(new_limits, written),
+    ) as change:
+        with reporter.step("write apache state") if reporter else _noop_context():
+            written, warnings = write_apache_state(project, options=options, store=store)
+            warnings = [*existing_clash_warnings(project, options), *warnings]
+        with reporter.step("check apache config") if reporter else _noop_context():
+            change.check()
+        if isinstance(project, GoSiteProject):
+            with reporter.step("restart go service") if reporter else _noop_context():
+                if new_limits is not None:
+                    unit_files, unit_warnings = confine_service(new_limits, options)
+                    written.update(unit_files)
+                    warnings = [*unit_warnings, *warnings]
+                else:
+                    runner = CommandRunner(options.execution)
+                    runner.run(["systemctl", "restart", go_site_service_unit_name(project)])
+        with reporter.step("restart httpd") if reporter else _noop_context():
+            change.restart()
     if options.json_output:
         print(
             dump_json(
@@ -360,6 +423,18 @@ def restart_project(name: str, options: CommonOptions, *, confine: bool = False)
     return 0
 
 
+def _stored_fragment(project: DeployProject, store: ProjectStore) -> Path | None:
+    return store.fragment_path(project.name) if isinstance(project, CustomProject) else None
+
+
+def _left_by_confine(plan: Confinement | None, written: dict[str, Path]) -> list[str]:
+    """The limits work, as their own check has found. So they stay."""
+    saved = written.get("previous_unit_file")
+    if plan is None or saved is None:
+        return []
+    return [f"The service {plan.unit_name} keeps its new limits. The old file is {saved}."]
+
+
 def start_project(name: str, options: CommonOptions) -> int:
     reporter = options.execution.reporter
     store = ProjectStore(options.project_dir, context=options.execution)
@@ -368,15 +443,20 @@ def start_project(name: str, options: CommonOptions) -> int:
     if isinstance(project, GoSiteProject):
         with reporter.step("check go service") if reporter else _noop_context():
             ensure_unit_can_be_controlled(project, options, "start")
-    with reporter.step("write apache state") if reporter else _noop_context():
-        written, warnings = write_apache_state(project, options=options, store=store)
-        warnings = [*existing_clash_warnings(project, options), *warnings]
-    if isinstance(project, GoSiteProject):
-        with reporter.step("start go service") if reporter else _noop_context():
-            runner = CommandRunner(options.execution)
-            runner.run(["systemctl", "start", go_site_service_unit_name(project)])
-    with reporter.step("start httpd") if reporter else _noop_context():
-        start_httpd(options)
+    with ApacheChange(
+        options, f"start {name}", name, fragment=_stored_fragment(project, store)
+    ) as change:
+        with reporter.step("write apache state") if reporter else _noop_context():
+            written, warnings = write_apache_state(project, options=options, store=store)
+            warnings = [*existing_clash_warnings(project, options), *warnings]
+        with reporter.step("check apache config") if reporter else _noop_context():
+            change.check()
+        if isinstance(project, GoSiteProject):
+            with reporter.step("start go service") if reporter else _noop_context():
+                runner = CommandRunner(options.execution)
+                runner.run(["systemctl", "start", go_site_service_unit_name(project)])
+        with reporter.step("start httpd") if reporter else _noop_context():
+            change.start()
     if options.json_output:
         print(
             dump_json(
@@ -515,22 +595,25 @@ def _delete_invalid_project(
             "Apache site file not removed, because the record has no usable hostname; "
             f"check {options.apache_sites_dir} manually"
         )
-    with reporter.step("delete project metadata") if reporter else _noop_context():
-        project_file = store.delete(name)
-        fragment_file = store.delete_fragment(name)
-        if hostname is not None:
-            site_file, site_warnings = release_site_file(name, hostname, options)
-            warnings.extend(site_warnings)
-    with reporter.step("rewrite tls state") if reporter else _noop_context():
-        tls_file, tls_warnings = write_tls_state_excluding(
-            options,
-            store,
-            excluded_names={name},
-            removed_hostname=hostname if site_file is not None else None,
-        )
-    warnings.extend(tls_warnings)
-    with reporter.step("restart httpd") if reporter else _noop_context():
-        warnings.extend(restart_httpd(options, force=force))
+    with ApacheChange(options, f"delete {name}", name, force=force) as change:
+        with reporter.step("delete project metadata") if reporter else _noop_context():
+            project_file = store.delete(name)
+            fragment_file = store.delete_fragment(name)
+            if hostname is not None:
+                site_file, site_warnings = release_site_file(name, hostname, options)
+                warnings.extend(site_warnings)
+        with reporter.step("rewrite tls state") if reporter else _noop_context():
+            tls_file, tls_warnings = write_tls_state_excluding(
+                options,
+                store,
+                excluded_names={name},
+                removed_hostname=hostname if site_file is not None else None,
+            )
+        warnings.extend(tls_warnings)
+        with reporter.step("check apache config") if reporter else _noop_context():
+            warnings.extend(change.check())
+        with reporter.step("restart httpd") if reporter else _noop_context():
+            warnings.extend(change.restart())
     _print_delete_report(
         DeleteReport(
             warnings=warnings,
@@ -597,22 +680,25 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
 
     # First take the site offline, so that its data no longer changes. All of this can be undone
     # with `deploy restart`.
+    with ApacheChange(options, f"delete {name}", name, force=force) as change:
+        with reporter.step("delete apache site file") if reporter else _noop_context():
+            deleted_site_file, site_warnings = release_site_file(
+                name, project.hostname, options, content=content
+            )
+        with reporter.step("rewrite tls state") if reporter else _noop_context():
+            tls_file, tls_warnings = write_tls_state_excluding(
+                options,
+                store,
+                excluded_names={name},
+                removed_hostname=project.hostname if deleted_site_file is not None else None,
+            )
+        with reporter.step("check apache config") if reporter else _noop_context():
+            apache_warnings = change.check()
+        with reporter.step("restart httpd") if reporter else _noop_context():
+            apache_warnings += change.restart()
     with reporter.step("remove old git safe directories") if reporter else _noop_context():
         safe_directory_warnings = remove_old_safe_directories(project, options, force=force)
-    with reporter.step("delete apache site file") if reporter else _noop_context():
-        deleted_site_file, site_warnings = release_site_file(
-            name, project.hostname, options, content=content
-        )
-    with reporter.step("rewrite tls state") if reporter else _noop_context():
-        tls_file, tls_warnings = write_tls_state_excluding(
-            options,
-            store,
-            excluded_names={name},
-            removed_hostname=project.hostname if deleted_site_file is not None else None,
-        )
-    warnings.extend([*site_warnings, *tls_warnings, *safe_directory_warnings])
-    with reporter.step("restart httpd") if reporter else _noop_context():
-        warnings.extend(restart_httpd(options, force=force))
+    warnings.extend([*site_warnings, *tls_warnings, *apache_warnings, *safe_directory_warnings])
 
     # Then save the data. Nothing is lost up to here, and the record stays until the end, so
     # that a failed `delete` can be repeated.
@@ -886,15 +972,18 @@ def bootstrap_apache(
     additional_ips: list[str],
     admin_email: str | None,
 ) -> int:
-    result = run_bootstrap(
-        settings=DeploySettings(),
-        context=options.execution,
-        mode_all=mode_all,
-        mode_ip_only=mode_ip_only,
-        admin_email=admin_email,
-        look_up_ip=look_up_ip,
-        additional_ips=additional_ips,
-    )
+    flag = " --all" if mode_all else " --ip" if mode_ip_only else ""
+    with ApacheChange(options, f"bootstrap-apache{flag}", None) as change:
+        result = run_bootstrap(
+            settings=DeploySettings(),
+            context=options.execution,
+            mode_all=mode_all,
+            mode_ip_only=mode_ip_only,
+            admin_email=admin_email,
+            look_up_ip=look_up_ip,
+            additional_ips=additional_ips,
+            check=change.check,
+        )
     # A question here could block a script forever, so this only informs.
     if result.first_run:
         print(CERTIFICATE_TERMS, file=sys.stderr)

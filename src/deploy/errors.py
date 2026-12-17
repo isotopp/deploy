@@ -18,6 +18,24 @@ class DeployError(Exception):
         super().__init__(hide_credentials(message))
 
 
+class ApacheConfigError(DeployError):
+    """Raised when Apache refuses a new configuration. The previous files are back then."""
+
+    def __init__(self, message: str, *, notice: str, details: dict[str, object]) -> None:
+        super().__init__(message)
+        # What a person has to know and do, and the same for scripts.
+        self.notice = notice
+        self.details = details
+
+
+class ApacheStartError(ApacheConfigError):
+    """Raised when Apache did not start after a change. The previous files are back then."""
+
+
+class ApacheBusyError(DeployError):
+    """Raised when another deploy command does not finish its change of Apache."""
+
+
 class ProjectNotFoundError(DeployError):
     """Raised when a project definition does not exist."""
 

@@ -88,9 +88,10 @@ def confine_service(plan: Confinement, options: CommonOptions) -> tuple[dict[str
         warnings.append(f"{plan.path} already has the current limits and was not changed")
     else:
         written["previous_unit_file"] = _save_old_unit(plan, options)
-        written["systemd_unit_file"] = FileSystem(options.execution).replace_text(
-            plan.path, plan.new_text
-        )
+        with options.execution.saved_files.paused():
+            written["systemd_unit_file"] = FileSystem(options.execution).replace_text(
+                plan.path, plan.new_text
+            )
         runner.run(["systemctl", "daemon-reload"])
     restarted = runner.run(["systemctl", "restart", plan.unit_name], check=False)
     if restarted.returncode != 0 or not _stays_up(plan.unit_name, runner, options):

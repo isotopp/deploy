@@ -25,6 +25,14 @@ def _normalize(value: Any) -> Any:
     return value
 
 
+def printable(text: str) -> str:
+    """Escape what a terminal would obey, hide or draw as another character."""
+    return "".join(
+        character if " " <= character <= "~" else ascii(character)[1:-1]
+        for character in text.replace("\t", "    ")
+    )
+
+
 def dump_json(value: Any) -> str:
     """Format a value for people and scripts, without the credentials of a project's source."""
     return json.dumps(_normalize(value), indent=2, sort_keys=True)

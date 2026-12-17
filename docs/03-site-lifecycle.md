@@ -52,13 +52,74 @@ mv /etc/httpd/conf.sites.d/www.example.net.conf /root/
 What to do depends on how far it came. Running `create` again tells you:
 
 - `user already exists`: it failed before the site was complete. If the message says that an earlier `create` probably left the account behind, remove the account with the command in the message. Then try again.
-- `project <name> exists already`: the site is complete, but Apache did not start. Correct the problem and run `deploy restart <name>`.
+- `project <name> exists already`: the site is complete. Run `deploy restart <name>`.
 
 ### Sites That Clash Already
 
 Versions up to 1.0.5 did not check this, so two of your sites may share a host name, or two `go` sites a port. Both records keep working, but only one site can be reached. `restart`, `start`, `update` and `import` print a warning. If the host names are equal, they share one Apache file, and the site that you restarted last is served. Give one of them another host name or port, or delete it. `delete` makes sure that the other one is served.
 
 A backup copy of a record, such as `/etc/projects/wiki.bak`, does not count as a clash with `wiki`. Better keep copies elsewhere, because `deploy` treats every file there as a project.
+
+## If Apache Refuses A Change
+
+One mistake in one file can stop Apache, and with it every site. So `create`, `adopt`, `import`, `restart`, `start`, `delete` and `bootstrap-apache` work like this:
+
+1. Remember each file before it is changed.
+2. Write the new files.
+3. Ask Apache with `apachectl configtest` whether it accepts the whole configuration. If not, put the old files back. Apache was not stopped, so the other sites stay online.
+4. Restart Apache. `bootstrap-apache` leaves this to you, and `start` only starts Apache. Some mistakes show up only now. Then `deploy` puts the old files back and starts Apache again. All sites are offline for some seconds.
+
+The old files are the Apache files, the project record and the fragment. So after you have corrected the mistake, you can run the same command again. `deploy` does not undo other steps:
+
+| Command | What stays after a failure |
+|---|---|
+| `create` | The new account with its home, and the service of a `go` site. The message has the commands that remove them. `proxy`, `redirect` and `custom` sites leave nothing. |
+| `restart`, `start` | The service of a `go` site may have been started or restarted. With `--confine`, it keeps the new limits. |
+| `delete` | The whole site is still there. |
+| `adopt`, `import`, `bootstrap-apache` | Nothing. |
+
+### The Notice
+
+In both cases, `deploy` fails and ends with a notice such as this one:
+
+```text
+ACTION NEEDED for site wiki. The other sites are online.
+'deploy restart wiki' was undone, because Apache refuses the new configuration. deploy did not stop or restart Apache.
+Line 5 of the site file is line 3 of /etc/projects/wiki.conf.
+Apache's error:
+  AH00526: Syntax error on line 5 of /etc/httpd/conf.sites.d/wiki.example.net.conf:
+  Invalid command 'Typo', perhaps misspelled or defined by a module not included in the server configuration
+Next step: correct the mistake that Apache names in /etc/projects/wiki.conf. Then run 'deploy restart wiki' again.
+```
+
+Follow the next step. If the notice starts with `ALL SITES ON THIS SERVER ARE DOWN`, do it at once.
+
+The notice also appears
+
+- at the end of every later `deploy` command, on standard error
+- at each login, as the message of the day in `/etc/motd.d`. Every user can read it, so it has only the site and the next step.
+- in the system log: `journalctl -t deploy`
+- in one mail to the local user `root`, if the server has a `sendmail` command. To read it elsewhere, forward the mail of `root`, for example in `/etc/aliases`. `deploy` never mails your `--admin-email`.
+
+It goes away when a `deploy` command has restarted Apache successfully. If you solved the problem by hand, run `deploy restart <name>` for any site.
+
+### If The Problem Was There Before
+
+The message may say that the problem is not from your command. Then another file is wrong, which a person or another program wrote. Apache often still runs, because it read its files before the mistake. But it will not survive the next restart of the server. Apache's error names the file and the line. Correct it until this prints `Syntax OK`:
+
+```sh
+apachectl configtest
+```
+
+If the site that you are deleting is itself the problem, `deploy delete <name>` works, so this is the quickest way out. If another file is the problem, [`--force`](#force) deletes the site without restarting Apache.
+
+### Interruptions
+
+If you press Ctrl-C or lose the connection before Apache restarts, `deploy` puts the old files back. If it happens during the restart, `deploy` finishes the restart first, which takes some seconds. Then it stops, and the change stays.
+
+If `deploy` is killed with `kill -9`, or the server loses power, nothing can be put back. Each file is then either old or new, never half written. After `kill -9` or a restart of the server, the next `deploy` command of root says so.
+
+Only one `deploy` command changes Apache at a time. Others wait for it.
 
 ## Show
 
@@ -200,7 +261,9 @@ If 1.0.5 replaced a service of the system, `delete` removes only the file of `de
 
 ## Restart
 
-`restart <name>` rewrites the project Apache site config, regenerates TLS state, and restarts Apache.
+`restart <name>` rewrites the project Apache site config, regenerates TLS state, [checks the configuration](#if-apache-refuses-a-change), and restarts Apache. It also works if Apache is not running.
+
+Apache restarts twice, with five seconds between. A new name needs a certificate, which Apache gets after the first restart and uses after the second.
 
 For `go` sites it also restarts the systemd service.
 
@@ -228,7 +291,7 @@ deploy --configtest /root/testconfig restart wiki
 
 ## Start
 
-`start <name>` writes site state and starts Apache.
+`start <name>` writes site state, [checks the configuration](#if-apache-refuses-a-change) and starts Apache. If Apache runs already, it does not read the new files. Use `restart` then.
 
 For `go` sites it also starts the service.
 
@@ -241,7 +304,7 @@ deploy start wiki
 
 ## Stop
 
-`stop <name>` stops Apache, and with it every site on the server.
+`stop <name>` stops Apache, and with it every site on the server. If the configuration has a mistake, a warning says that Apache will not start again until you have corrected it.
 
 For `go` sites it also stops the service.
 
@@ -414,12 +477,12 @@ For `go` sites, `delete` also removes the service and its `.before-confine` file
 ### The Order Of The Steps
 
 1. Check that the backup is possible. If not, nothing is changed.
-2. Remove the site from Apache and restart Apache. Stop the service of a `go` site.
+2. Remove the site from Apache, [check the configuration](#if-apache-refuses-a-change) and restart Apache. If this fails, the site comes back and nothing is deleted. Stop the service of a `go` site.
 3. Wait up to 20 seconds until no program of the site's user runs. Otherwise it could change files during the backup.
 4. Write the backup and read it back.
 5. Remove the service, the account with its home, and at last the project record.
 
-If a step fails, `delete` stops. Up to step 4, all data is still there, but the site is offline. The message says what to do. Then run `deploy delete <name>` again, or bring the site back with `deploy restart <name>`. A repeated `delete` makes another complete backup, so look for superfluous ones afterwards.
+If a later step fails, `delete` stops. Up to step 4, all data is still there, but the site is offline. The message says what to do. Then run `deploy delete <name>` again, or bring the site back with `deploy restart <name>`. A repeated `delete` makes another complete backup, so look for superfluous ones afterwards.
 
 The usual reasons for a failed backup:
 
@@ -439,6 +502,8 @@ deploy delete --force broken-site
 ```
 
 `--force` continues after errors and reports them as warnings. **It never removes files without a backup.** If the backup fails, the account and its home stay, also with `--force`. The project record is gone then, so the warning shows the commands that finish the work by hand.
+
+If Apache has a problem that was there before, `--force` removes the site from the configuration but leaves Apache alone. A running Apache knows the site until you have corrected the problem and restarted it. If Apache works now and would not work without the site, `delete` stops and puts everything back, also with `--force`.
 
 ### Backups
 

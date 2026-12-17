@@ -83,9 +83,9 @@ flowchart TB
   classDef done fill:#2da44e,stroke:#116329,color:#ffffff,stroke-width:1px
   classDef inflight fill:#f5b942,stroke:#7d4e00,color:#000000,stroke-width:4px
   classDef todo fill:#cf222e,stroke:#82071e,color:#ffffff,stroke-width:2px,stroke-dasharray:6 4
-  class T01,T02,T03,T04,T05,T06,T07,T08,T09,T10,T11,T12,T13,T14,T16,T17,T19,T20,T22,T23,T24 done
-  class T15,T26 inflight
-  class T21,T25 todo
+  class T01,T02,T03,T04,T05,T06,T07,T08,T09,T10,T11,T12,T13,T14,T15,T16,T17,T19,T20,T22,T23,T24 done
+  class T25,T26 inflight
+  class T21 todo
 ```
 
 🟢 done · 🔶 in flight · 🟥 not done
@@ -106,7 +106,7 @@ flowchart TB
 | 🟢 [T-12: Protect system services](#t-12) | [T-05](#t-05) | `22ca659` |
 | 🟢 [T-13: Make backups private and complete](#t-13) | none | `62f5496` |
 | 🟢 [T-14: Make export predictable](#t-14) | none | `de6e794` |
-| 🔶 [T-15: Check configuration before going live](#t-15) | none | |
+| 🟢 [T-15: Check configuration before going live](#t-15) | none | `fa5ae41` |
 | 🟢 [T-16: Use the operator's email address](#t-16) | [T-02](#t-02) | `465292b` |
 | 🟢 [T-17: Restrict the server status page](#t-17) | [T-02](#t-02) | `55da19c` |
 | 🟢 [T-19: Confine Go services](#t-19) | [T-01](#t-01), [T-12](#t-12) | `1505fcd` |
@@ -115,7 +115,7 @@ flowchart TB
 | 🟢 [T-22: Refuse system accounts in adopt](#t-22) | [T-07](#t-07) | `b074023` |
 | 🟢 [T-23: Store full paths of local sources](#t-23) | [T-03](#t-03), [T-05](#t-05) | `88e8e77` |
 | 🟢 [T-24: Refuse dotfiles everywhere](#t-24) | [T-02](#t-02), [T-08](#t-08) | `2f23818` |
-| 🟥 [T-25: Wait for the certificate](#t-25) | [T-15](#t-15) | |
+| 🔶 [T-25: Wait for the certificate](#t-25) | [T-15](#t-15) | |
 | 🔶 [T-26: Write a changelog](#t-26) | [T-15](#t-15), [T-25](#t-25) | |
 
 ## Shared requirements
@@ -538,7 +538,8 @@ Stories: none. The operator asked for it. Prerequisites: [T-15](#t-15),
 An operator sees at a glance what a new version changes.
 
 - `CHANGELOG.md` in the top directory summarizes what 1.1.0 changed since 1.0.5, and what 2.0.0 changes since 1.1.0, newest version first.
-- It names the security problems that each version fixes, what operators must do, and changes that can break scripts.
+- Each version starts with its incompatible changes, clearly marked.
+- It names the security problems that each version fixes, and what operators must do.
 - It is short and links to the [upgrade guide](../../docs/06-upgrading-from-1.0.5.md) for the steps instead of repeating them.
 - `README.md` links to it.
 

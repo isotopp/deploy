@@ -231,7 +231,7 @@ def test_export_and_import_keep_the_service_of_a_site_from_1_0_5(
     succeed(deploy_cli("restart", "wiki"))
 
     assert "service_name" not in json.loads((RECORDS / "wiki").read_text())
-    assert systemctl.calls()[-6] == "restart wiki.service"
+    assert systemctl.calls()[-7] == "restart wiki.service"
 
 
 @pytest.mark.parametrize("force", [(), ("--force",)])
@@ -612,11 +612,27 @@ def test_restart_confine_says_if_the_service_does_not_run(
     result = deploy_cli("restart", "wiki", "--confine")
 
     refused(result, "journalctl -u wiki.service")
-    _, _, back = result.stderr.splitlines()[-1].partition("To go back to the old unit: ")
+    back = result.stderr.partition("To go back to the old unit: ")[2].splitlines()[0]
     script.write_text(working)
     subprocess.run(["sh", "-c", back.replace("systemctl", str(script))], check=True)
     assert path.read_text() == old
     assert not (UNITS / "wiki.service.before-confine").exists()
+
+
+def test_restart_confine_keeps_the_limits_if_apache_does_not_start(
+    old_deploy_cli, deploy_cli, systemctl, source
+) -> None:
+    succeed(old_deploy_cli(*go_site(source)))
+    path = UNITS / "wiki.service"
+    old = path.read_text()
+    with (systemctl.directory / "systemctl").open("a") as script:
+        script.write('case "$*" in restart?httpd*) exit 1 ;; esac\n')
+
+    result = deploy_cli("restart", "wiki", "--confine")
+
+    saved = UNITS / "wiki.service.before-confine"
+    refused(result, f"wiki.service keeps its new limits. The old file is {saved}.")
+    assert saved.read_text() == old and path.read_text() != old
 
 
 def test_restart_confine_keeps_a_unit_saved_earlier(old_deploy_cli, deploy_cli, source) -> None:

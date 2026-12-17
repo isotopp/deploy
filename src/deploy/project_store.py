@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -9,7 +10,7 @@ from pathlib import Path
 
 from .credentials import has_credentials, hide_credentials
 from .errors import ProjectNotFoundError, ProjectValidationError
-from .fs import naming, read_text
+from .fs import FileSystem, read_text
 from .models import (
     DeployProject,
     GoSiteProject,
@@ -155,26 +156,18 @@ class ProjectStore:
         return projects, warnings
 
     def save(self, project: DeployProject) -> Path:
-        target = project_path(self._target_dir(), project.name)
-        if self.context is not None and self.context.mode is RunMode.DRY_RUN:
-            return target
         record = project.to_record()
         if self.context is not None and self.context.mode is RunMode.CONFIGTEST:
             # A preview is for reading. It must not spread a credential to another directory.
             if "source" in record:
                 record["source"] = hide_credentials(record["source"])
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with naming(target), target.open("w", encoding="utf-8") as handle:
-            json.dump(record, handle, indent=2, sort_keys=True)
-            handle.write("\n")
-        return target
+        return self._write(
+            project_path(self.project_dir, project.name),
+            json.dumps(record, indent=2, sort_keys=True) + "\n",
+        )
 
     def delete(self, name: str) -> Path:
-        target = project_path(self._target_dir(), name)
-        if self.context is not None and self.context.mode is RunMode.DRY_RUN:
-            return target
-        target.unlink(missing_ok=True)
-        return target
+        return self._file_system().remove(project_path(self.project_dir, name))
 
     def load_fragment(self, name: str) -> str | None:
         path = self.fragment_path(name)
@@ -189,20 +182,19 @@ class ProjectStore:
         return read_text(path)
 
     def save_fragment(self, name: str, content: str) -> Path:
-        target = self.fragment_path(name)
-        if self.context is not None and self.context.mode is RunMode.DRY_RUN:
-            return target
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with naming(target):
-            target.write_text(content, encoding="utf-8")
-        return target
+        return self._write(fragment_path(self.project_dir, name), content)
 
     def delete_fragment(self, name: str) -> Path:
-        target = self.fragment_path(name)
-        if self.context is not None and self.context.mode is RunMode.DRY_RUN:
-            return target
-        target.unlink(missing_ok=True)
-        return target
+        return self._file_system().remove(fragment_path(self.project_dir, name))
+
+    def _file_system(self) -> FileSystem:
+        return FileSystem(self.context or ExecutionContext(mode=RunMode.LIVE))
+
+    def _write(self, path: Path, content: str) -> Path:
+        # An operator with a strict umask wants new records to be private.
+        umask = os.umask(0o077)
+        os.umask(umask)
+        return self._file_system().replace_text(path, content, new_mode=0o666 & ~umask)
 
 
 @contextmanager

@@ -11,10 +11,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .credentials import hide_credentials
-from .errors import CommandExecutionError, DeployError
+from .errors import ApacheConfigError, CommandExecutionError, DeployError
 
 ISSUES = "https://github.com/isotopp/deploy/issues"
 NOT_UNDONE = "What deploy did before this error was not undone."
+RESTORED = (
+    "deploy has put the project record and the files of Apache back as they were, and did not "
+    "stop or restart Apache."
+)
 _PACKAGE = Path(__file__).parent
 # The calls nearest to a bug. More would be a wall of text.
 _BUG_FRAMES = 4
@@ -29,6 +33,8 @@ class ErrorReport:
     message: str
     # What to know or to do besides, one line each.
     notes: tuple[str, ...] = ()
+    # For scripts: what Apache said and whether it runs.
+    apache: dict[str, object] | None = None
 
 
 def describe_error(error: BaseException, *, changing: bool) -> ErrorReport:
@@ -45,7 +51,7 @@ def describe_error(error: BaseException, *, changing: bool) -> ErrorReport:
         kind, message = "file", _explain_os_error(error)
         unfinished = True
     elif isinstance(error, KeyboardInterrupt):
-        kind, message = "interrupted", "stopped by Ctrl-C"
+        kind, message = "interrupted", str(error) or "stopped by Ctrl-C"
         unfinished = True
     else:
         kind = "internal"
@@ -56,11 +62,19 @@ def describe_error(error: BaseException, *, changing: bool) -> ErrorReport:
             "--verbose before the command shows more."
         )
         unfinished = True
-    if changing and unfinished:
-        # First, so that the last line is what an exception brought, such as the next step.
+    # First, so that the last line is what an exception brought, such as the next step.
+    if RESTORED in notes:
+        notes.remove(RESTORED)
+        notes.insert(0, RESTORED)
+    elif changing and unfinished:
         notes.insert(0, NOT_UNDONE)
+    apache = None
+    if isinstance(error, ApacheConfigError):
+        # Last, because a person has to act.
+        notes.append(error.notice)
+        apache = error.details
     return ErrorReport(
-        kind, hide_credentials(message), tuple(hide_credentials(note) for note in notes)
+        kind, hide_credentials(message), tuple(hide_credentials(note) for note in notes), apache
     )
 
 
@@ -85,10 +99,12 @@ def print_error(
 
 
 def print_error_document(report: ErrorReport, *, mode: str | None) -> None:
-    document = {
-        "error": {"type": report.type, "message": report.message, "notes": report.notes},
-        "mode": mode,
-    }
+    error: dict[str, object] = {
+        "type": report.type, "message": report.message, "notes": report.notes,
+    }  # fmt: skip
+    if report.apache is not None:
+        error["apache"] = report.apache
+    document = {"error": error, "mode": mode}
     _print_if_possible(json.dumps(document, indent=2, sort_keys=True), sys.stdout)
 
 
