@@ -12,7 +12,7 @@ import re
 import sys
 import time
 from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext, suppress
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Self
@@ -93,7 +93,7 @@ class ApacheService:
 
         Apache loads a new certificate only at a later start. Do not shorten the pause.
         """
-        with self._step("pause before second restart"):
+        with self.options.execution.step("pause before second restart"):
             time.sleep(PAUSE_SECONDS)
         return self.restart()
 
@@ -120,7 +120,7 @@ class ApacheService:
         return result.returncode != 0 or "md_module" in (result.stdout or "")
 
     def wait_for_certificate(self, watch: CertificateWatch) -> list[str]:
-        with self._step("wait for the certificate"):
+        with self.options.execution.step("wait for the certificate"):
             return watch.wait(self.reload)
 
     def show_wait(self) -> None:
@@ -130,10 +130,6 @@ class ApacheService:
             f"{WAIT_SECONDS} seconds. Only then, the next command follows"
         )
         self.reload()
-
-    def _step(self, name: str) -> AbstractContextManager[None]:
-        reporter = self.options.execution.reporter
-        return reporter.step(name) if reporter else nullcontext()
 
     def _forget_failed_starts(self) -> None:
         """Make systemd start Apache again, whatever happened just before.

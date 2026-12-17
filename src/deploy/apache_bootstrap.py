@@ -605,12 +605,11 @@ def bootstrap_added_files(
     httpd_text = read_text(paths.httpd_conf)
     if status_addresses:
         httpd_text = replace_status_addresses(httpd_text, status_addresses, paths.httpd_conf)
-    reporter = fs.context.reporter
-    with reporter.step("ensure apache site directory") if reporter else _noop_context():
+    with fs.context.step("ensure apache site directory"):
         fs.mkdir(paths.apache_sites_dir)
-    with reporter.step("discover existing site hostnames") if reporter else _noop_context():
+    with fs.context.step("discover existing site hostnames"):
         existing_hostnames = site_hostnames_from_dir(paths.apache_sites_dir)
-    with reporter.step("write bootstrap added files") if reporter else _noop_context():
+    with fs.context.step("write bootstrap added files"):
         written = {
             "macros_conf": fs.replace_text(
                 paths.apache_macros_config, macros_conf_content(admin_email)
@@ -632,8 +631,7 @@ def bootstrap_ip_only(
     fs: FileSystem,
     status_addresses: list[str],
 ) -> dict[str, Path]:
-    reporter = fs.context.reporter
-    with reporter.step("update status ip restrictions") if reporter else _noop_context():
+    with fs.context.step("update status ip restrictions"):
         path = settings.paths.httpd_conf
         updated = replace_status_addresses(read_text(path), status_addresses, path)
         return {"httpd_conf": fs.replace_text(path, updated)}
@@ -660,18 +658,17 @@ def bootstrap_all(
     httpd_root = paths.httpd_conf.parent.parent
     new_backup = _new_backup(settings)
 
-    reporter = fs.context.reporter
     # The tree itself stays in place, and the backup of an earlier run too, until Apache has
     # accepted the new files.
-    with reporter.step("copy apache tree") if reporter else _noop_context():
+    with fs.context.step("copy apache tree"):
         runner.run(["rm", "-rf", str(new_backup)])
         runner.run(["cp", "-a", str(httpd_root), str(new_backup)])
 
-    with reporter.step("ensure apache site directory") if reporter else _noop_context():
+    with fs.context.step("ensure apache site directory"):
         fs.mkdir(paths.apache_sites_dir)
-    with reporter.step("discover existing site hostnames") if reporter else _noop_context():
+    with fs.context.step("discover existing site hostnames"):
         existing_hostnames = site_hostnames_from_dir(httpd_root / "conf.sites.d")
-    with reporter.step("write bootstrap all files") if reporter else _noop_context():
+    with fs.context.step("write bootstrap all files"):
         written: dict[str, Path] = {}
         written["httpd_conf"] = fs.replace_text(
             paths.httpd_conf,
@@ -781,11 +778,3 @@ def run_bootstrap(
         first_run=stored.get("admin_email") is None,
         warnings=tuple(warnings),
     )
-
-
-class _noop_context:
-    def __enter__(self):
-        return None
-
-    def __exit__(self, exc_type, exc, tb):
-        return False

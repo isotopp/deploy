@@ -3,7 +3,7 @@ from __future__ import annotations
 import shlex
 import time
 from collections.abc import Sequence
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -74,6 +74,10 @@ class ExecutionContext:
     json_output: bool = False
     # What a failed command puts back. Only files that are written with FileSystem count.
     saved_files: SavedFiles = field(default_factory=SavedFiles)
+
+    def step(self, name: str) -> AbstractContextManager[None]:
+        """Time a part of a command for --verbose."""
+        return self.reporter.step(name) if self.reporter is not None else nullcontext()
 
     def stage_path(self, path: Path) -> Path:
         if self.mode is not RunMode.CONFIGTEST:
