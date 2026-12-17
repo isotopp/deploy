@@ -57,7 +57,8 @@ def test_sr21_a_failed_create_does_not_claim_that_nothing_changed(
     assert json.loads(result.stdout)["error"]["type"] == "missing_program"
     assert pwd.getpwnam("blog").pw_dir == "/home/blog"
     assert list(Path("/var/tmp").glob("deploy-*")) == []
-    assert_explained(deploy_cli(*new_site("go", source.path)), "user already exists", "userdel -r blog")
+    again = deploy_cli(*new_site("go", source.path))
+    assert_explained(again, "user already exists", "userdel -r blog")
 
 
 def test_sr21_a_site_whose_account_is_gone(deploy_cli, source_repository) -> None:
