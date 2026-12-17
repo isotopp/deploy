@@ -511,7 +511,8 @@ def update_project(name: str, options: CommonOptions) -> int:
             source_bundle(project, bundle, options),
         ):
             for command in plan.commands:
-                as_root = command[0] == "systemctl"
+                # Other sites may name their own updater, which must never run as root.
+                as_root = isinstance(project, GoSiteProject) and command[0] == "systemctl"
                 runner.run(
                     list(command),
                     cwd=plan.working_tree,

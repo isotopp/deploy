@@ -1147,6 +1147,36 @@ def test_update_local_git_pulls_a_bundle_as_the_site_user(tmp_path, git_config) 
     assert "/home/keks/checkout" in git_config.read_text(encoding="utf-8")
 
 
+def test_update_runs_a_systemctl_updater_as_the_site_user(tmp_path) -> None:
+    checkout = tmp_path / "home/checkout"
+    checkout.mkdir(parents=True)
+    (checkout / "pyproject.toml").write_text(
+        '[tool.deploy]\nupdater = ["systemctl", "link", "./evil.service"]\n', encoding="utf-8"
+    )
+    project_dir = tmp_path / "projects"
+    project_dir.mkdir()
+    record = {
+        "type": "static_site",
+        "project": "keks",
+        "hostname": "keks.home.koehntopp.de",
+        "source_type": "git",
+        "source": "git@github.com:snackbag/keks.git",
+        "username": "keks",
+        "project_dir": "checkout",
+        "home": str(checkout.parent),
+    }
+    (project_dir / "keks").write_text(json.dumps(record), encoding="utf-8")
+    staging = tmp_path / "staging"
+
+    arguments = ["--configtest", str(staging), "--project-dir", str(project_dir), "update", "keks"]
+    assert main(arguments) == 0
+
+    lines = (staging / "cmdlog.sh").read_text(encoding="utf-8").splitlines()
+    systemctl = [line for line in lines if "systemctl link" in line]
+    assert len(systemctl) == 1
+    assert systemctl[0].startswith("sudo -u keks -- ")
+
+
 def test_update_skips_proxy_project(tmp_path, capsys) -> None:
     project_dir = tmp_path / "projects"
     project_dir.mkdir()
