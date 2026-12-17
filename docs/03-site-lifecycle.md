@@ -8,6 +8,14 @@ A record that is not valid JSON, or breaks the [field rules](04-site-types.md#fi
 
 Correct the file in `/etc/projects`, or remove the project with `deploy delete <name>`. If the file name itself is not a valid project name, remove the file by hand.
 
+## Records With A Password Or Token
+
+Versions before 2.0.0 accepted source addresses such as `https://<token>@github.com/...`. Such a record still works, and `update` still uses the token. But every command that shows the address prints `<hidden>` instead, also with `--json` and `--verbose`, and in errors. `show`, `start`, `restart` and `update` print a warning on standard error. `deploy show projects` names all affected projects.
+
+The token is still in `/etc/projects/<name>` and in the checkout. While Git runs, it is also in the process list, which every user of the server can see. So [switch it off and use a deploy key](06-upgrading-from-1.0.5.md#a-token-in-the-repository-address).
+
+`create`, `adopt` and `import` refuse such an address. [Private Repositories](04-site-types.md#private-repositories) explains what counts and what to do instead.
+
 ## Show
 
 `show` displays a single project or the list of projects.
@@ -27,6 +35,8 @@ For a `custom` project, `show` also includes the stored config fragment.
 `export <name>` writes the project JSON to `./<name>`.
 
 For a `custom` project it also writes the fragment to `./<name>.conf`. Other types do not use a fragment. If an older version of `deploy` stored one for them, `export` leaves it out and prints a warning.
+
+`export` refuses a record whose source contains a password or token, and writes nothing. [Correct the record first](06-upgrading-from-1.0.5.md#a-token-in-the-repository-address).
 
 Example:
 

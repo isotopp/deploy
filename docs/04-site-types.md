@@ -13,13 +13,64 @@ This page describes the supported project types and their expected fields.
 | `--username` | Letters, digits, `.`, `_` and `-`, at most 32, with at least one letter. Starts with a letter, digit or `_`. |
 | `--home` | An absolute path, but not `/`, `/home`, `/usr`, `/var`, or anything in a system directory such as `/etc` or `/root`. |
 | `--project-dir-name` | A directory below the home, such as `checkout` or `sites/www`. |
-| `--source` with `--source-type git` | `https://host/path`, `ssh://user@host/path`, `user@host:path`, or an absolute local path. |
+| `--source` with `--source-type git` | `https://host/path`, `ssh://user@host/path`, `user@host:path`, or an absolute local path. New records must not contain a [password or token](#private-repositories). |
 | `--source` with `--source-type local_git` | A local path, absolute or relative to the current directory. No `:`, `*` or control characters, and no leading `-`. |
 | `--upstream-port` | 1 to 65535. |
 | `--binary-name` | A file in the checkout, such as `wiki` or `bin/wiki`. |
 | `--service-name` | Letters, digits, `.`, `_`, `@` and `-`, at most 128. Starts with a letter, digit or `_`. Leave out `.service`. |
 
 In `--home`, `--project-dir-name` and `--binary-name`, each part of the path consists of letters, digits, `.`, `_`, `+` and `-`, and starts with a letter, digit or `_`. This excludes `..` and hidden directories such as `.ssh`.
+
+### Private Repositories
+
+`create`, `adopt` and `import` refuse a source that contains a password or token. `deploy`
+would store it in files that other users of the server can read. These count as one:
+
+- everything before an `@` in an `https://` address, as in `https://<token>@github.com/...`.
+  A user name alone counts too, because it is often a token.
+- everything after a `?` in an `https://` address. Git cannot use such an address properly,
+  so there is no good reason for one.
+- a password in an SSH address, as in `ssh://user:password@host/path`.
+
+`git@github.com:...` and `ssh://git@github.com/...` are fine. They contain only a user name.
+`deploy` cannot recognize a token in another place, such as the path.
+
+Use a deploy key instead. It is an SSH key that can only read one repository. Do these steps
+with your own account, not as root. First create the key:
+
+```sh
+ssh-keygen -t ed25519 -N '' -f ~/.ssh/blog_deploy
+cat ~/.ssh/blog_deploy.pub
+```
+
+Add the line that `cat` prints at GitHub, under "Deploy keys" in the settings of the
+repository. Leave "Allow write access" off. GitHub accepts a key for one repository only, so
+create another key for the next one. Then clone the repository with this key. Compare the
+fingerprint with the one that GitHub publishes before you answer `yes`:
+
+```sh
+git clone -c core.sshCommand='ssh -i ~/.ssh/blog_deploy -o IdentitiesOnly=yes' \
+  git@github.com:kris/blog.git ~/Source/blog
+```
+
+Now create the site as root, with your clone as a
+[local source tree](03-site-lifecycle.md#local-source-trees). `create` makes a new user for
+the site, which cannot have a key of its own yet:
+
+```sh
+deploy create static blog \
+  --hostname www.example.net \
+  --source-type local_git \
+  --source /home/kris/Source/blog \
+  --username blog
+```
+
+To publish new commits, run `git -C ~/Source/blog pull` with your own account, then
+`deploy update blog` as root.
+
+A site that already exists can have its own key.
+[A Token In The Repository Address](06-upgrading-from-1.0.5.md#a-token-in-the-repository-address)
+shows how. It also says how to correct a record that contains a token.
 
 ## Static
 

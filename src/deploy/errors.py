@@ -1,5 +1,11 @@
+from .credentials import hide_credentials
+
+
 class DeployError(Exception):
-    """Base deploy error."""
+    """Base deploy error. Its message never shows a password or token in an address."""
+
+    def __init__(self, message: str = "") -> None:
+        super().__init__(hide_credentials(message))
 
 
 class ProjectNotFoundError(DeployError):

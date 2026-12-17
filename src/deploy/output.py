@@ -5,18 +5,26 @@ from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any
 
+from .credentials import hide_credentials
+
 
 def _normalize(value: Any) -> Any:
     if is_dataclass(value):
-        return {key: _normalize(item) for key, item in asdict(value).items()}
+        return _normalize(asdict(value))
     if isinstance(value, Path):
         return str(value)
     if isinstance(value, dict):
-        return {key: _normalize(item) for key, item in value.items()}
+        return {
+            key: hide_credentials(item)
+            if key == "source" and isinstance(item, str)
+            else _normalize(item)
+            for key, item in value.items()
+        }
     if isinstance(value, list | tuple):
         return [_normalize(item) for item in value]
     return value
 
 
 def dump_json(value: Any) -> str:
+    """Format a value for people and scripts, without the credentials of a project's source."""
     return json.dumps(_normalize(value), indent=2, sort_keys=True)

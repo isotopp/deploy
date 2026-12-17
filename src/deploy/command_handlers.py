@@ -9,6 +9,7 @@ from .apache import render_site_config
 from .apache_bootstrap import run_bootstrap
 from .apache_state import write_apache_state, write_tls_state_excluding
 from .command_common import CommonOptions, prepare_project_for_adopt, prepare_project_for_create
+from .credentials import hide_credentials
 from .errors import ProjectNotFoundError, ProjectValidationError
 from .fs import FileSystem
 from .gitops import build_update_plan, local_git_source
@@ -269,7 +270,7 @@ def restart_project(name: str, options: CommonOptions) -> int:
     reporter = options.execution.reporter
     store = ProjectStore(options.project_dir, context=options.execution)
     with reporter.step("load project") if reporter else _noop_context():
-        project = store.load(name)
+        project = store.load_with_warning(name)
     with reporter.step("write apache state") if reporter else _noop_context():
         written, warnings = write_apache_state(project, options=options, store=store)
     if isinstance(project, GoSiteProject):
@@ -307,7 +308,7 @@ def start_project(name: str, options: CommonOptions) -> int:
     reporter = options.execution.reporter
     store = ProjectStore(options.project_dir, context=options.execution)
     with reporter.step("load project") if reporter else _noop_context():
-        project = store.load(name)
+        project = store.load_with_warning(name)
     with reporter.step("write apache state") if reporter else _noop_context():
         written, warnings = write_apache_state(project, options=options, store=store)
     if isinstance(project, GoSiteProject):
@@ -576,7 +577,7 @@ def update_project(name: str, options: CommonOptions) -> int:
     reporter = options.execution.reporter
     store = ProjectStore(options.project_dir, context=options.execution)
     with reporter.step("load project") if reporter else _noop_context():
-        project = store.load(name)
+        project = store.load_with_warning(name)
     bundle: Path | None = None
     source_backed = isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject))
     if source_backed:
@@ -598,8 +599,15 @@ def update_project(name: str, options: CommonOptions) -> int:
         runner = CommandRunner(options.execution)
 
         def run_as_site_user(command: tuple[str, ...], env: dict[str, str] | None = None) -> None:
-            runner.run(list(command), cwd=plan.working_tree, username=project.username, env=env)
-            commands.append(command)
+            runner.run(
+                list(command),
+                cwd=plan.working_tree,
+                username=project.username,
+                env=env,
+                # Git asks for a password by showing the address of a checkout, with its token.
+                hide_in_errors=env is GIT_ENVIRONMENT,
+            )
+            commands.append(tuple(hide_credentials(part) for part in command))
 
         with reporter.step("run update commands") if reporter else _noop_context():
             with source_bundle(project, bundle, options):

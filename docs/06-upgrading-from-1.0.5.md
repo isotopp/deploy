@@ -119,8 +119,15 @@ one off. If the repository itself was private, its whole contents may be known n
 
 ### A Token In The Repository Address
 
-Switch the token off at GitHub. Then give the server a deploy key, which can only read this
-one repository. Create it as the site's user:
+From version 2.0.0, `deploy show projects` prints a warning for each project whose record
+contains a password or token. The sites keep working, and `deploy` shows `<hidden>` instead
+of the token. But the token is still in two files, where other users of the server may be able
+to read it. `deploy export` refuses such a project until you have corrected it.
+
+Switch the token off at GitHub. Until you have finished the steps below, `deploy update` fails.
+
+Give the server a deploy key, which can only read this one repository. Create it as the
+site's user:
 
 ```sh
 sudo -H -u blog ssh-keygen -t ed25519 -N '' -f /home/blog/.ssh/id_ed25519
@@ -142,6 +149,16 @@ Then write the new address, without a token, in two places: as `source` in
 sudo -H -u blog git -C /home/blog/checkout remote set-url origin git@github.com:kris/blog.git
 ```
 
+Check that it works. There must be no more warning about a password or token:
+
+```sh
+deploy update blog
+```
+
+For a new site, do not put a token into the address at all. Version 2.0.0 refuses it in
+`create`, `adopt` and `import`. [Private Repositories](04-site-types.md#private-repositories)
+shows what to do instead.
+
 ## Step 4: Correct Refused Records
 
 The new version checks every project record and refuses some that 1.0.5 accepted. Their
@@ -152,7 +169,8 @@ deploy show projects
 ```
 
 Each refused record has the type `<invalid>`. Below the list, a warning names the field and
-says what is allowed. If there is none, go on with step 5. Otherwise edit the file
+says what is allowed. If no project is `<invalid>`, go on with step 5. For a warning about a
+password or token, see [step 3](#a-token-in-the-repository-address). Otherwise edit the file
 `/etc/projects/<name>`:
 
 | What is refused | What to do |
@@ -377,6 +395,9 @@ for a private key, `chmod 700` for the home of a person.
 
 ## If You Run `deploy` From Scripts
 
+- **Passwords and tokens in source addresses**, from version 2.0.0: `create`, `adopt`,
+  `import` and `export` refuse them with exit status 1. The output of `--json` has `<hidden>`
+  in their place, so a script cannot copy `source` from it.
 - **`import` of a `custom` project** needs `--accept-fragment`. Without it, a script stops
   with exit status 1 and nothing is changed. The option accepts whatever is in the file, so
   use it only for files that nobody else can change.

@@ -253,7 +253,7 @@ def test_refuses_git_sources(host, source) -> None:
 @pytest.mark.parametrize(
     "source",
     ["https://github.com/example/site.git", "https://git.example.net:8443/a/b%20c",
-     "https://user:token@git.example.net/x.git", "https://[::1]/x.git", "https://x.net/~me/a.git",
+     "https://[::1]/x.git", "https://x.net/~me/a.git",
      "ssh://git@git.example.net:2222/x.git", "ssh://git.example.net/x.git",
      "git@github.com:example/site.git", "git@host:/srv/git/x.git", "git@host:~me/x.git",
      "github-work:example/site.git", "/srv/git/x.git"],

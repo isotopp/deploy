@@ -11,7 +11,11 @@ from __future__ import annotations
 import re
 from pathlib import PurePosixPath
 
+from .credentials import has_credentials
 from .errors import ProjectValidationError
+
+DOCS = "https://github.com/isotopp/deploy/blob/main/docs"
+TOKEN_STEPS = f"{DOCS}/06-upgrading-from-1.0.5.md#a-token-in-the-repository-address"
 
 # A path component without a leading dot or dash, so "..", ".ssh" and options cannot occur.
 _COMPONENT = r"[A-Za-z0-9_][A-Za-z0-9_.+-]*"
@@ -149,6 +153,22 @@ def check_source(source_type: str, value: str) -> None:
         raise ProjectValidationError(
             "invalid field: source: git needs https://host/path, ssh://user@host/path, "
             "user@host:path or an absolute local path"
+        )
+
+
+def check_new_source(name: str, source: str) -> None:
+    """Refuse credentials in the source of a new record.
+
+    The models do not call this, because existing records must still load.
+    """
+    if has_credentials(source):
+        raise ProjectValidationError(
+            f"project {name}: the source must not contain a password or token, because other "
+            "users of this server could read it. In https:// addresses, this rules out "
+            "everything before an '@' and after a '?'. For a private repository, use a deploy "
+            "key: an SSH key that can only read this one repository, with an address such as "
+            f"git@github.com:owner/repository.git. The steps are in {DOCS}"
+            "/04-site-types.md#private-repositories"
         )
 
 

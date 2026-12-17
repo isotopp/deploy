@@ -1,12 +1,23 @@
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from .credentials import has_credentials, hide_credentials
 from .errors import ProjectNotFoundError, ProjectValidationError
-from .models import DeployProject, fragment_path, project_from_record, project_path
+from .models import (
+    DeployProject,
+    GoSiteProject,
+    StaticSiteProject,
+    WsgiSiteProject,
+    fragment_path,
+    project_from_record,
+    project_path,
+)
 from .runtime import ExecutionContext, RunMode
+from .validation import TOKEN_STEPS
 
 
 @dataclass(frozen=True)
@@ -14,6 +25,7 @@ class ProjectSummary:
     name: str
     project_type: str
     error: str | None = None
+    source_has_credentials: bool = False
 
 
 @dataclass
@@ -70,6 +82,29 @@ class ProjectStore:
             raise ProjectValidationError(f"project {name} is not a JSON object")
         return record
 
+    def load_with_warning(self, name: str) -> DeployProject:
+        """Load the project that a command is about, and warn about a credential in it."""
+        project = self.load(name)
+        if _source_has_credentials(project):
+            self.warn_about_credentials(name)
+        return project
+
+    def warn_about_credentials(self, name: str) -> None:
+        print(
+            f"warning: the source of project {name} contains a password or token. It is hidden "
+            f"here, but other users of this server may be able to read it in "
+            f"{self.project_dir / name}. Switch it off and use a deploy key: {TOKEN_STEPS}",
+            file=sys.stderr,
+        )
+
+    def check_exportable(self, project: DeployProject) -> None:
+        if _source_has_credentials(project):
+            raise ProjectValidationError(
+                f"project {project.name} was not exported, because its source contains a "
+                "password or token. Switch it off and correct "
+                f"{self.project_dir / project.name} first. The steps are in {TOKEN_STEPS}"
+            )
+
     def list_summaries(self) -> list[ProjectSummary]:
         summaries: list[ProjectSummary] = []
         for name in self.list_names():
@@ -80,7 +115,13 @@ class ProjectStore:
                     ProjectSummary(name=name, project_type="<invalid>", error=str(exc))
                 )
                 continue
-            summaries.append(ProjectSummary(name=name, project_type=project.project_type))
+            summaries.append(
+                ProjectSummary(
+                    name=name,
+                    project_type=project.project_type,
+                    source_has_credentials=_source_has_credentials(project),
+                )
+            )
         return summaries
 
     def load_supported_projects(
@@ -104,9 +145,14 @@ class ProjectStore:
         target = project_path(self._target_dir(), project.name)
         if self.context is not None and self.context.mode is RunMode.DRY_RUN:
             return target
+        record = project.to_record()
+        if self.context is not None and self.context.mode is RunMode.CONFIGTEST:
+            # A preview is for reading. It must not spread a credential to another directory.
+            if "source" in record:
+                record["source"] = hide_credentials(record["source"])
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("w", encoding="utf-8") as handle:
-            json.dump(project.to_record(), handle, indent=2, sort_keys=True)
+            json.dump(record, handle, indent=2, sort_keys=True)
             handle.write("\n")
         return target
 
@@ -143,3 +189,9 @@ class ProjectStore:
             return target
         target.unlink(missing_ok=True)
         return target
+
+
+def _source_has_credentials(project: DeployProject) -> bool:
+    return isinstance(
+        project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)
+    ) and has_credentials(project.source)

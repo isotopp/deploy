@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .accounts import refuse_system_account
 from .command_common import CommonOptions, source_backed_backup_path, source_backed_home
+from .credentials import hide_credentials
 from .errors import (
     AdoptPreflightError,
     CreatePreflightError,
@@ -427,10 +428,13 @@ def ensure_update_safe(project: DeployProject, options: CommonOptions) -> None:
     if project.source_type == "local_git":
         expected_source = str(local_git_source(project))
     if configured_origin != expected_source:
+        difference = ""
+        if hide_credentials(configured_origin) == hide_credentials(expected_source):
+            difference = "Only the hidden password or token differs. "
         raise UpdatePreflightError(
             f"adopted checkout origin {configured_origin!r} does not match "
             f"configured source {expected_source!r}. "
-            "Inspect and reconcile the checkout manually before update."
+            f"{difference}Inspect and reconcile the checkout manually before update."
         )
 
 
