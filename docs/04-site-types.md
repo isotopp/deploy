@@ -17,7 +17,7 @@ This page describes the supported project types and their expected fields.
 | `--source` with `--source-type local_git` | A local path, absolute or relative to the current directory. No `:`, `*` or control characters, and no leading `-`. |
 | `--upstream-port` | 1 to 65535. |
 | `--binary-name` | A file in the checkout, such as `wiki` or `bin/wiki`. |
-| `--service-name` | Letters, digits, `.`, `_`, `@` and `-`, at most 128. Starts with a letter, digit or `_`. Leave out `.service`. |
+| `--service-name` | Letters, digits, `.`, `_`, `@` and `-`, at most 128. Starts with a letter, digit or `_`. Leave out `.service`. `create` refuses names that are [already in use](03-site-lifecycle.md#services-of-go-sites). |
 
 In `--home`, `--project-dir-name` and `--binary-name`, each part of the path consists of letters, digits, `.`, `_`, `+` and `-`, and starts with a letter, digit or `_`. This excludes `..` and hidden directories such as `.ssh`.
 
@@ -259,6 +259,16 @@ Create also handles:
 - Go build
 - systemd unit generation
 - service enable/start
+
+The service is named `deploy-<name>.service`, here `deploy-wiki.service`. So a site named
+`sshd` does not get in the way of the SSH server. Choose another name with
+`--service-name`, for example if the project name has more than 121 characters. The record
+stores it as `service_name`.
+
+`create` refuses a service name that the system, another project or a service of your own
+uses, before it changes anything. It looks at the machine it runs on, also with `--dry-run`
+and `--configtest`. [Services Of Go Sites](03-site-lifecycle.md#services-of-go-sites)
+explains which services `deploy` touches.
 
 ## When To Use Custom Instead Of A Typed Site
 

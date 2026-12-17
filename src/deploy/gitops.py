@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .models import DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
+from .systemd import go_site_service_unit_name
 
 
 @dataclass(frozen=True)
@@ -141,8 +142,7 @@ def build_update_plan(project: DeployProject, *, bundle: Path | None = None) -> 
         build_commands = ((resolved_uv_executable(), "sync"),)
     elif isinstance(project, GoSiteProject):
         build_commands = (("go", "build", "-o", project.binary_name or project.name),)
-        service_name = project.service_name or project.name
-        restart_command = ("systemctl", "restart", f"{service_name}.service")
+        restart_command = ("systemctl", "restart", go_site_service_unit_name(project))
 
     return UpdatePlan(
         supported=True,

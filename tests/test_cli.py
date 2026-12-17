@@ -499,13 +499,13 @@ def test_create_go_site_writes_systemd_unit_and_builds(tmp_path, capsys) -> None
     out = capsys.readouterr().out
     assert '"project_type": "go_site"' in out
     assert '"systemd_unit_file"' in out
-    staged_unit = configtest_prefix / "etc" / "systemd" / "system" / "wiki.service"
-    assert staged_unit.exists()
+    staged_unit = configtest_prefix / "etc" / "systemd" / "system" / "deploy-wiki.service"
+    assert '"service_name": "deploy-wiki"' in out
     assert "ExecStart=/home/wiki/checkout/wiki" in staged_unit.read_text(encoding="utf-8")
     cmdlog = (configtest_prefix / "cmdlog.sh").read_text(encoding="utf-8")
     assert "go build -o wiki" in cmdlog
     assert "systemctl daemon-reload" in cmdlog
-    assert "systemctl enable --now wiki.service" in cmdlog
+    assert "systemctl enable --now deploy-wiki.service" in cmdlog
 
 
 def test_adopt_wsgi_writes_metadata_without_provisioning(tmp_path, capsys) -> None:
@@ -887,6 +887,25 @@ def test_delete_custom_removes_fragment_file(tmp_path, capsys) -> None:
     assert '"fragment_file"' in out
 
 
+UNIT_FROM_1_0_5 = """\
+[Unit]
+Description=wiki.snackbag.net Go service
+After=network.target
+
+[Service]
+Type=simple
+User=wiki
+Group=wiki
+WorkingDirectory=/home/wiki/checkout
+ExecStart=/home/wiki/checkout/wiki
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+
 def test_delete_go_site_removes_systemd_unit(tmp_path, capsys) -> None:
     project_dir = tmp_path / "projects"
     project_dir.mkdir()
@@ -899,6 +918,9 @@ def test_delete_go_site_removes_systemd_unit(tmp_path, capsys) -> None:
         encoding="utf-8",
     )
     configtest_prefix = tmp_path / "staging"
+    staged_unit = configtest_prefix / "etc" / "systemd" / "system" / "wiki.service"
+    staged_unit.parent.mkdir(parents=True)
+    staged_unit.write_text(UNIT_FROM_1_0_5, encoding="utf-8")
     apache_sites_dir = tmp_path / "sites"
     apache_tls_config = tmp_path / "conf.d" / "ssldomain.conf"
 
@@ -920,7 +942,8 @@ def test_delete_go_site_removes_systemd_unit(tmp_path, capsys) -> None:
 
     assert exit_code == 0
     out = capsys.readouterr().out
-    assert '"systemd_unit_file"' in out
+    assert f'"systemd_unit_file": "{staged_unit}"' in out
+    assert not staged_unit.exists()
     cmdlog = (configtest_prefix / "cmdlog.sh").read_text(encoding="utf-8")
     assert "systemctl disable --now wiki.service" in cmdlog
     assert "systemctl daemon-reload" in cmdlog

@@ -10,7 +10,12 @@ from .apache_bootstrap import run_bootstrap
 from .apache_state import write_apache_state, write_tls_state_excluding
 from .command_common import CommonOptions, prepare_project_for_adopt, prepare_project_for_create
 from .credentials import hide_credentials
-from .errors import ProjectNotFoundError, ProjectValidationError, SettingsError
+from .errors import (
+    CommandExecutionError,
+    ProjectNotFoundError,
+    ProjectValidationError,
+    SettingsError,
+)
 from .fs import FileSystem
 from .gitops import build_update_plan, local_git_source
 from .models import CustomProject, DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
@@ -18,6 +23,17 @@ from .output import dump_json
 from .project_store import ProjectStore
 from .runner import CommandResult, CommandRunner
 from .runtime import RunMode
+from .service_units import (
+    ServiceUnit,
+    UnitOwner,
+    check_existing_unit,
+    ensure_unit_can_be_controlled,
+    ensure_unit_can_be_written,
+    inspect_service_unit,
+    missing_unit_warning,
+    uncovered_unit_warning,
+    unit_left_alone_warning,
+)
 from .settings import DeploySettings
 from .source_backed import (
     GIT_ENVIRONMENT,
@@ -92,18 +108,6 @@ def _forced_command_warnings(result: CommandResult) -> list[str]:
     return [f"forced cleanup command failed ({result.returncode}): {' '.join(result.argv)}"]
 
 
-def _run_go_site_lifecycle_command(
-    project: GoSiteProject,
-    options: CommonOptions,
-    command: list[str],
-    *,
-    force: bool = False,
-) -> list[str]:
-    runner = CommandRunner(options.execution)
-    result = runner.run(command, check=not force)
-    return _forced_command_warnings(result) if force else []
-
-
 def _go_site_checkout_path(project: GoSiteProject) -> Path:
     assert project.home is not None
     return Path(project.home) / project.project_dir
@@ -121,17 +125,10 @@ def _build_go_site_binary(project: GoSiteProject, options: CommonOptions) -> Non
 
 def _write_go_site_systemd_unit(project: GoSiteProject, options: CommonOptions) -> Path:
     file_system = FileSystem(options.execution)
-    return file_system.write_text(
+    return file_system.replace_text(
         go_site_service_unit_path(project),
         render_go_site_service(project),
     )
-
-
-def _delete_go_site_systemd_unit(project: GoSiteProject, options: CommonOptions) -> Path:
-    unit_path = options.execution.stage_path(go_site_service_unit_path(project))
-    if options.execution.mode is not RunMode.DRY_RUN:
-        unit_path.unlink(missing_ok=True)
-    return unit_path
 
 
 def _enable_and_start_go_site_service(project: GoSiteProject, options: CommonOptions) -> None:
@@ -142,29 +139,44 @@ def _enable_and_start_go_site_service(project: GoSiteProject, options: CommonOpt
 
 def _delete_go_site_service(
     project: GoSiteProject,
+    unit: ServiceUnit,
     options: CommonOptions,
     *,
     force: bool,
-) -> list[str]:
-    warnings: list[str] = []
-    warnings.extend(
-        _run_go_site_lifecycle_command(
-            project,
-            options,
-            ["systemctl", "disable", "--now", go_site_service_unit_name(project)],
-            force=force,
-        )
-    )
-    _delete_go_site_systemd_unit(project, options)
-    warnings.extend(
-        _run_go_site_lifecycle_command(
-            project,
-            options,
-            ["systemctl", "daemon-reload"],
-            force=force,
-        )
-    )
-    return warnings
+) -> tuple[Path | None, list[str]]:
+    """Remove the unit if `deploy` wrote it. Return the removed file and warnings."""
+    runner = CommandRunner(options.execution)
+    if unit.owner is UnitOwner.NOBODY:
+        return None, [f"{unit.name} was not found on this machine, so there was nothing to remove"]
+    if unit.owner is not UnitOwner.PROJECT:
+        warnings = [unit_left_alone_warning(project, unit)]
+        if (
+            unit.owner is UnitOwner.OPERATOR
+            and project.managed_user
+            and unit.user == project.username
+        ):
+            # Its account is about to be removed, which fails while the service runs.
+            result = runner.run(["systemctl", "stop", unit.name], check=False)
+            warnings.append(
+                f"{unit.name} was only stopped, because it runs as {project.username}, "
+                "the account of this site"
+            )
+            warnings.extend(_forced_command_warnings(result))
+        return None, warnings
+
+    warnings = []
+    if unit.system_path is None:
+        result = runner.run(["systemctl", "disable", "--now", unit.name], check=not force)
+        warnings.extend(_forced_command_warnings(result))
+    else:
+        # These commands go by name, so they could hit the service of the system.
+        warnings.append(uncovered_unit_warning(unit))
+    unit_path = options.execution.stage_path(go_site_service_unit_path(project))
+    if options.execution.mode is not RunMode.DRY_RUN:
+        unit_path.unlink(missing_ok=True)
+    result = runner.run(["systemctl", "daemon-reload"], check=not force)
+    warnings.extend(_forced_command_warnings(result))
+    return unit_path, warnings
 
 
 def create_project(project: DeployProject, options: CommonOptions) -> int:
@@ -172,6 +184,8 @@ def create_project(project: DeployProject, options: CommonOptions) -> int:
     with reporter.step("prepare project for create") if reporter else _noop_context():
         project = prepare_project_for_create(project)
     with reporter.step("preflight create") if reporter else _noop_context():
+        if isinstance(project, GoSiteProject):
+            ensure_unit_can_be_written(project, options)
         ensure_fresh_source_backed_target(project, options)
     with reporter.step("provision source-backed project") if reporter else _noop_context():
         provision_source_backed_project(project, options)
@@ -234,9 +248,15 @@ def adopt_project(project: DeployProject, options: CommonOptions) -> int:
         project = prepare_project_for_adopt(project)
     with reporter.step("preflight adopt") if reporter else _noop_context():
         ensure_adoptable_source_backed_target(project, options)
+        unit_warnings: list[str] = []
+        if isinstance(project, GoSiteProject):
+            unit = check_existing_unit(project, options, "adopt")
+            if unit.owner is UnitOwner.NOBODY:
+                unit_warnings.append(missing_unit_warning(project, unit))
     store = ProjectStore(options.project_dir, context=options.execution)
     with reporter.step("write apache state") if reporter else _noop_context():
         written, warnings = write_apache_state(project, options=options, store=store)
+        warnings = [*unit_warnings, *warnings]
     with reporter.step("restart httpd") if reporter else _noop_context():
         restart_httpd(options)
     site_config = render_site_config(project, fragment_content=store.load_fragment(project.name))
@@ -271,6 +291,9 @@ def restart_project(name: str, options: CommonOptions) -> int:
     store = ProjectStore(options.project_dir, context=options.execution)
     with reporter.step("load project") if reporter else _noop_context():
         project = store.load_with_warning(name)
+    if isinstance(project, GoSiteProject):
+        with reporter.step("check go service") if reporter else _noop_context():
+            ensure_unit_can_be_controlled(project, options, "restart")
     with reporter.step("write apache state") if reporter else _noop_context():
         written, warnings = write_apache_state(project, options=options, store=store)
     if isinstance(project, GoSiteProject):
@@ -309,6 +332,9 @@ def start_project(name: str, options: CommonOptions) -> int:
     store = ProjectStore(options.project_dir, context=options.execution)
     with reporter.step("load project") if reporter else _noop_context():
         project = store.load_with_warning(name)
+    if isinstance(project, GoSiteProject):
+        with reporter.step("check go service") if reporter else _noop_context():
+            ensure_unit_can_be_controlled(project, options, "start")
     with reporter.step("write apache state") if reporter else _noop_context():
         written, warnings = write_apache_state(project, options=options, store=store)
     if isinstance(project, GoSiteProject):
@@ -347,6 +373,9 @@ def stop_project(name: str, options: CommonOptions) -> int:
     store = ProjectStore(options.project_dir, context=options.execution)
     with reporter.step("load project") if reporter else _noop_context():
         project = store.load(name)
+    if isinstance(project, GoSiteProject):
+        with reporter.step("check go service") if reporter else _noop_context():
+            ensure_unit_can_be_controlled(project, options, "stop")
     with reporter.step("stop httpd") if reporter else _noop_context():
         stop_httpd(options)
     if isinstance(project, GoSiteProject):
@@ -506,6 +535,8 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
         return 0
     except ProjectValidationError as exc:
         return _delete_invalid_project(name, exc, store, options, force=force)
+    # While the record is still there: it helps to recognize the unit.
+    unit = inspect_service_unit(project, options) if isinstance(project, GoSiteProject) else None
     # First, so that the project can still be found by name if this fails.
     with reporter.step("remove old git safe directories") if reporter else _noop_context():
         safe_directory_warnings = remove_old_safe_directories(project, options, force=force)
@@ -522,10 +553,13 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
     with reporter.step("rewrite tls state") if reporter else _noop_context():
         tls_file, warnings = write_tls_state_excluding(options, store, excluded_names={name})
         warnings.extend(safe_directory_warnings)
-    if isinstance(project, GoSiteProject):
-        deleted_systemd_unit_file = options.execution.stage_path(go_site_service_unit_path(project))
+    service_warnings: list[str] = []
+    if isinstance(project, GoSiteProject) and unit is not None:
         with reporter.step("delete go service") if reporter else _noop_context():
-            warnings.extend(_delete_go_site_service(project, options, force=force))
+            deleted_systemd_unit_file, service_warnings = _delete_go_site_service(
+                project, unit, options, force=force
+            )
+        warnings.extend(service_warnings)
     if force:
         with reporter.step("forced restart httpd") if reporter else _noop_context():
             warnings.extend(restart_httpd(options, force=True))
@@ -540,7 +574,11 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
         with reporter.step("restart httpd") if reporter else _noop_context():
             restart_httpd(options)
         with reporter.step("purge source-backed project") if reporter else _noop_context():
-            backup_archive, purge_warnings = purge_source_backed_project(project, options)
+            try:
+                backup_archive, purge_warnings = purge_source_backed_project(project, options)
+            except CommandExecutionError as exc:
+                # A service that is still running can be the cause.
+                raise CommandExecutionError("; ".join([str(exc), *service_warnings])) from exc
             warnings.extend(purge_warnings)
     _print_delete_report(
         DeleteReport(
@@ -583,6 +621,9 @@ def update_project(name: str, options: CommonOptions) -> int:
     if source_backed:
         bundle = bundle_path_for(project)
         _warn_about_short_source_path(project, store)
+    if isinstance(project, GoSiteProject):
+        with reporter.step("check go service") if reporter else _noop_context():
+            ensure_unit_can_be_controlled(project, options, "update")
     with reporter.step("build update plan") if reporter else _noop_context():
         plan = build_update_plan(project, bundle=bundle)
     if source_backed:

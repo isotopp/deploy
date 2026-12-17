@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .models import GoSiteProject
 from .settings import DeploySettings
+
+MARKER = "# deploy-project: "
 
 
 def go_site_binary_name(project: GoSiteProject) -> str:
@@ -11,7 +14,18 @@ def go_site_binary_name(project: GoSiteProject) -> str:
 
 
 def go_site_service_basename(project: GoSiteProject) -> str:
+    # Records from versions up to 1.0.5 have no service_name. Their unit has the project's name.
     return project.service_name or project.name
+
+
+def new_go_site_service_name(project: GoSiteProject) -> str:
+    """The prefix keeps a site named `sshd` away from the service of that name."""
+    return project.service_name or f"deploy-{project.name}"
+
+
+def unit_marker(text: str) -> set[str]:
+    """Return the projects that a unit file names in its marker, normally one or none."""
+    return set(re.findall(rf"^{MARKER}(\S+)$", text, re.MULTILINE))
 
 
 def go_site_service_unit_name(project: GoSiteProject) -> str:
@@ -23,7 +37,17 @@ def go_site_service_unit_path(project: GoSiteProject) -> Path:
 
 
 def render_go_site_service(project: GoSiteProject) -> str:
-    assert project.home is not None
+    return (
+        "# Written by deploy. The next line tells deploy that this file is its own.\n"
+        f"{MARKER}{project.name}\n"
+        f"{render_go_site_service_1_0_5(project)}"
+    )
+
+
+def render_go_site_service_1_0_5(project: GoSiteProject) -> str | None:
+    """What every version up to 1.0.5 wrote for this record. Never change this text."""
+    if project.home is None:
+        return None
     checkout_path = Path(project.home) / project.project_dir
     binary_path = checkout_path / go_site_binary_name(project)
     return (

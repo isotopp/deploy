@@ -304,3 +304,57 @@ def test_documented_checks_find_and_repair_opened_system_files(guide) -> None:
             path.chmod(mode)
         key.unlink()
         key.with_suffix(".pub").unlink()
+
+
+def test_documented_steps_free_a_system_service_and_mark_a_changed_one(
+    old_deploy_cli, deploy_cli, guide, source_repository, systemctl
+) -> None:
+    units = Path("/etc/systemd/system")
+    packaged = Path("/usr/lib/systemd/system/sshd.service")
+    go = Path("/usr/local/bin/go")
+    source = source_repository({"main.go": "package main\n"})
+    try:
+        go.write_text("#!/bin/sh\ntrue\n", encoding="utf-8")
+        go.chmod(0o755)
+        packaged.write_text("[Service]\nExecStart=/usr/sbin/sshd -D\n", encoding="utf-8")
+        for name in ("sshd", "wiki"):
+            created = old_deploy_cli(
+                "create", "go", name,
+                "--hostname", f"{name}.example.net",
+                "--source-type", "local_git",
+                "--source", str(source.path),
+                "--username", f"{name}-site",
+                "--upstream-port", "3001",
+            )  # fmt: skip
+            assert created.returncode == 0, created.stderr
+        listed = guide.succeed(r"""grep -lE '"type": *"go_site"' /etc/projects/*""")
+        assert listed.split() == ["/etc/projects/sshd", "/etc/projects/wiki"]
+        guide.succeed("ls /usr/lib/systemd/system/sshd.service")
+        assert guide.follow("deploy restart sshd").returncode != 0
+
+        for command in (
+            "mv /etc/systemd/system/sshd.service /etc/systemd/system/deploy-sshd.service",
+            "systemctl daemon-reload",
+            "systemctl restart sshd.service",
+            "systemctl enable --now deploy-sshd.service",
+        ):
+            guide.succeed(command)
+        line = '  "service_name": "deploy-sshd",\n'
+        assert line in DOCUMENT.read_text(encoding="utf-8")
+        record = Path("/etc/projects/sshd")
+        record.write_text(record.read_text("utf-8").replace("{\n", "{\n" + line, 1), "utf-8")
+        guide.succeed("deploy restart sshd")
+        assert "restart deploy-sshd.service" in systemctl.calls()
+        deleted = deploy_cli("delete", "sshd")
+        assert deleted.returncode == 0, deleted.stderr
+        assert not (units / "deploy-sshd.service").exists()
+
+        unit = units / "wiki.service"
+        unit.write_text(unit.read_text("utf-8").replace("RestartSec=5", "RestartSec=9"), "utf-8")
+        guide.succeed("sed -i '1i # deploy-project: wiki' /etc/systemd/system/wiki.service")
+        deleted = deploy_cli("delete", "wiki")
+        assert deleted.returncode == 0, deleted.stderr
+        assert not unit.exists()
+    finally:
+        go.unlink(missing_ok=True)
+        packaged.unlink(missing_ok=True)

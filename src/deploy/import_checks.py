@@ -10,7 +10,9 @@ from .command_common import CommonOptions, source_backed_home
 from .errors import ImportPreflightError
 from .models import CustomProject, DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
 from .runtime import RunMode
+from .service_units import UnitOwner, check_existing_unit, missing_unit_warning
 from .source_backed import ensure_adoptable_source_backed_target
+from .systemd import go_site_service_unit_name
 from .validation import check_new_source
 
 SourceBackedProject = StaticSiteProject | WsgiSiteProject | GoSiteProject
@@ -40,6 +42,8 @@ def check_imported_project(
     ensure_adoptable_source_backed_target(project, options)
 
     warnings: list[str] = []
+    if isinstance(project, GoSiteProject):
+        warnings.extend(_check_service(project, existing, options))
     if not live:
         warnings.append(
             f"not checked in this mode: that {project.username} is a normal user with home "
@@ -62,6 +66,32 @@ def check_imported_project(
             "so delete will leave both accounts and their files alone"
         )
     return project, warnings
+
+
+def _check_service(
+    project: GoSiteProject, existing: DeployProject | None, options: CommonOptions
+) -> list[str]:
+    unit = check_existing_unit(project, options, "import")
+    warnings: list[str] = []
+    if isinstance(existing, GoSiteProject):
+        old_name = go_site_service_unit_name(existing)
+        if old_name == unit.name:
+            return []
+        warnings.append(
+            f"project {project.name} used {old_name} and now uses {unit.name}. If you do not "
+            f"need the old service, remove it yourself. To keep it, write "
+            f'"service_name": "{old_name.removesuffix(".service")}" into the import file and '
+            "import again"
+        )
+    if unit.owner is UnitOwner.NOBODY:
+        warnings.append(missing_unit_warning(project, unit))
+    elif unit.owner is UnitOwner.OPERATOR:
+        warnings.append(
+            f"from now on, start, stop, restart and update of {project.name} control "
+            f"{unit.name} ({unit.path}), which deploy did not write. Check that it is the "
+            "service of this site"
+        )
+    return warnings
 
 
 def _location(project: SourceBackedProject) -> tuple[str, Path, Path]:

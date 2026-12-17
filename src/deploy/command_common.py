@@ -7,6 +7,7 @@ from pathlib import Path
 from .gitops import local_git_source
 from .models import DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
 from .runtime import ExecutionContext
+from .systemd import go_site_service_basename, new_go_site_service_name
 from .validation import check_new_source
 
 
@@ -30,6 +31,12 @@ def default_home(username: str) -> str:
 
 
 def prepare_project_for_create(project: DeployProject) -> DeployProject:
+    if isinstance(project, GoSiteProject):
+        project = replace(project, service_name=new_go_site_service_name(project))
+    return _prepare_project(project)
+
+
+def _prepare_project(project: DeployProject) -> DeployProject:
     if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
         return project
     check_new_source(project.name, project.source)
@@ -42,7 +49,10 @@ def prepare_project_for_create(project: DeployProject) -> DeployProject:
 
 
 def prepare_project_for_adopt(project: DeployProject) -> DeployProject:
-    return prepare_project_for_create(project)
+    if isinstance(project, GoSiteProject):
+        # The operator's unit exists already, normally under the name of the site.
+        project = replace(project, service_name=go_site_service_basename(project))
+    return _prepare_project(project)
 
 
 def source_backed_home(project: DeployProject) -> Path | None:
