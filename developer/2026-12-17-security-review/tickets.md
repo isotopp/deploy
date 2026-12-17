@@ -348,6 +348,12 @@ A broken site cannot take the others down.
 - The notice also goes to the system log, and every later `deploy` command
   repeats it until a restart succeeds. Output hidden by a script or Ansible must
   not hide the problem.
+- The notice reaches people who did not see the command run: a message of the day
+  in `/etc/motd.d`, shown at each login until it is resolved, and one mail to
+  `root` per incident if the host has a `sendmail` command. Other local users can
+  read the message of the day, so it names the site and the next step only;
+  Apache's error goes to the mail and the log. A failure to notify is reported
+  but never stops the rollback.
 - If Apache does not start with the previous files either, the notice says first
   that all sites are down.
 - The deliberate double restart stays.
