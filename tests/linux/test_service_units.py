@@ -37,15 +37,6 @@ def state() -> dict[Path, object]:
     return found
 
 
-@pytest.fixture(autouse=True)
-def no_pause(monkeypatch, tmp_path) -> None:
-    """Skip the pause between two Apache restarts in the new version."""
-    directory = tmp_path / "site"
-    directory.mkdir()
-    (directory / "sitecustomize.py").write_text("import time\ntime.sleep = lambda seconds: None\n")
-    monkeypatch.setenv("PYTHONPATH", str(directory))
-
-
 @pytest.fixture
 def unit():
     """Write a unit file or link, and remove those outside /etc again."""
@@ -147,6 +138,7 @@ def test_a_site_named_sshd_leaves_the_system_service_alone(
         "stop deploy-sshd.service",
         "start deploy-sshd.service",
         "restart deploy-sshd.service",
+        "stop deploy-sshd.service",
         "disable --now deploy-sshd.service",
         "daemon-reload",
     ]
@@ -220,6 +212,7 @@ def test_a_site_from_1_0_5_keeps_its_unit_until_it_is_deleted(
         "stop wiki.service",
         "start wiki.service",
         "restart wiki.service",
+        "stop wiki.service",
         "disable --now wiki.service",
         "daemon-reload",
     ]
@@ -307,6 +300,23 @@ def test_delete_explains_why_an_account_cannot_be_removed(
     userdel.chmod(0o755)
 
     refused(deploy_cli("delete", "sshd"), "systemctl restart sshd.service")
+
+
+def test_a_failed_backup_keeps_the_service(deploy_cli, systemctl, source) -> None:
+    succeed(deploy_cli(*go_site(source)))
+    calls = len(systemctl.calls())
+    tar = systemctl.directory / "tar"
+    tar.write_text("#!/bin/sh\nexit 2\n")
+    tar.chmod(0o755)
+
+    refused(deploy_cli("delete", "wiki"), "'deploy restart wiki'")
+
+    assert (UNITS / "deploy-wiki.service").exists()
+    succeed(deploy_cli("restart", "wiki"))
+    assert [call for call in systemctl.calls()[calls:] if "httpd" not in call] == [
+        "stop deploy-wiki.service",
+        "restart deploy-wiki.service",
+    ]
 
 
 # Records that name a foreign unit

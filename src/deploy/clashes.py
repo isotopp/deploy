@@ -148,13 +148,13 @@ def existing_clash_warnings(project: DeployProject, options: CommonOptions) -> l
 
 
 def project_sharing_account(project: DeployProject, options: CommonOptions) -> str | None:
-    """Return another project that uses the account or home of this one."""
+    """Return another project that uses the account or home of this one, or lives inside it."""
     mine = _site(project.name, project.to_record(), project, None, options)
     return next(
         (
             other.name
             for other in _other_sites(project.name, options)
-            if _same(mine.username, other.username) or _same(mine.home, other.home)
+            if _same(mine.username, other.username) or _is_inside(other.home, mine.home)
         ),
         None,
     )
@@ -311,6 +311,11 @@ def _read(path: Path) -> str | None:
 
 def _same(one: str | None, other: str | None) -> bool:
     return one is not None and one == other
+
+
+def _is_inside(path: str | None, directory: str | None) -> bool:
+    """Also true if both are the same."""
+    return path is not None and directory is not None and Path(path).is_relative_to(directory)
 
 
 def _same_file(one: Path, other: Path) -> bool:

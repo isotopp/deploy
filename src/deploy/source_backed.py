@@ -1,15 +1,29 @@
 from __future__ import annotations
 
+import os
 import pwd
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from .accounts import refuse_system_account
-from .command_common import CommonOptions, source_backed_backup_path, source_backed_home
+from .backups import (
+    manual_removal_advice,
+    new_archive_path,
+    paths_of_account,
+    prepare_backup_directory,
+    removal_hazard,
+    users_sharing,
+    wait_for_processes,
+    write_archive,
+)
+from .command_common import CommonOptions, source_backed_home
 from .credentials import hide_credentials
 from .errors import (
     AdoptPreflightError,
+    BackupError,
+    CommandExecutionError,
     CreatePreflightError,
     OutputLimitError,
     SiteFileError,
@@ -26,7 +40,7 @@ from .gitops import (
 from .models import DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
 from .ownership import return_root_owned_files
 from .runner import CommandRunner, OutputLimit
-from .runtime import RunMode
+from .runtime import RunMode, shell_join
 from .source_bundle import (
     SourceBackedProject,
     bundle_path_for,
@@ -256,89 +270,118 @@ def return_old_root_files(project: DeployProject, options: CommonOptions) -> Non
         )
 
 
-def purge_source_backed_project(
-    project: DeployProject, options: CommonOptions, *, force: bool = False
-) -> tuple[Path | None, list[str]]:
+@dataclass(frozen=True)
+class AccountRemoval:
+    """An account that `delete` may remove, after it saved `paths` in `archive`."""
+
+    username: str
+    paths: tuple[Path, ...]
+    record: Path
+    archive: Path
+
+
+def account_paths(project: SourceBackedProject) -> tuple[Path, ...]:
+    """Return everything that a backup of this account must contain, as found on this machine."""
+    home = source_backed_home(project)
+    assert home is not None
+    account = _find_account(project.username)
+    if account is None:
+        return (home,)
+    # With --home, the account has another home. Legacy records may have a checkout elsewhere.
+    homes = (home, Path(account.pw_dir), home / project.project_dir)
+    return paths_of_account(homes, project.username)
+
+
+def plan_account_removal(
+    project: DeployProject, other_project: str | None, record: Path, options: CommonOptions
+) -> tuple[AccountRemoval | None, list[str]]:
+    """Decide whether the account goes with its site. If not, a warning says why.
+
+    `other_project` uses the account or home too. Raises BackupError if the account should go
+    but cannot be saved. Nothing has been changed then.
+    """
     if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
         return None, []
-
-    home_path = source_backed_home(project)
-    backup_path = source_backed_backup_path(project)
-    if home_path is None or backup_path is None:
-        return None, []
-    checkout_path = home_path / project.project_dir
-
-    runner = CommandRunner(options.execution)
-    archive_planned = False
-    warnings: list[str] = []
-    user_record = None
-    try:
-        user_record = pwd.getpwnam(project.username)
-    except KeyError:
-        user_record = None
-
+    username = project.username
+    if other_project is not None:
+        return None, [
+            f"the account and home directory of {project.name} were left alone, because project "
+            f"{other_project} uses them too"
+        ]
+    home = source_backed_home(project)
+    assert home is not None
+    live = options.execution.mode is RunMode.LIVE
+    account = _find_account(username) if live else None
+    # A preview may run on another machine, so it shows only what the record says.
+    paths = account_paths(project) if live else (home,)
+    if account is not None:
+        others = users_sharing(paths, username)
+        if others:
+            return None, [
+                f"the account {username} and its home directory were left alone, because the home "
+                f"directory of the account {', '.join(others)} is the same or inside it"
+            ]
     if not project.managed_user:
-        warnings.append(
-            f"refusing to delete unmanaged user {project.username}: "
-            "verify the account manually and, "
-            f"if you really want to remove it, run "
-            f"'tar --exclude {checkout_path} -czf {backup_path} {home_path}' "
-            f"and then 'userdel -r {project.username}' yourself after checking the current state"
-        )
-        return None, warnings
-
-    if options.execution.mode is RunMode.CONFIGTEST:
-        runner.run(["rm", "-f", str(backup_path)], check=not force)
-        runner.run(
-            [
-                "tar",
-                "--exclude",
-                str(checkout_path),
-                "-czf",
-                str(backup_path),
-                str(home_path),
-            ],
-            check=not force,
-        )
-        runner.run(["userdel", "-r", project.username], check=not force)
-        return backup_path, warnings
-
-    if options.execution.mode is RunMode.DRY_RUN:
-        return backup_path, warnings
-
-    if user_record is not None and not managed_user_matches_hostname(
-        gecos=user_record.pw_gecos,
-        hostname=project.hostname,
+        return None, [
+            f"refusing to delete unmanaged user {username}: deploy did not create this account, "
+            "which may have files that do not belong to the site. Check it first. "
+            f"{manual_removal_advice(username, paths)}"
+        ]
+    if live and account is None:
+        return None, [
+            f"the account {username} does not exist. If {home} is still there, look at it and "
+            "remove it yourself"
+        ]
+    if account is not None and not managed_user_matches_hostname(
+        gecos=account.pw_gecos, hostname=project.hostname
     ):
-        warnings.append(
-            f"refusing to delete unmanaged user {project.username}: "
-            "gecos "
-            f"{user_record.pw_gecos!r} does not match "
-            f"{managed_user_gecos(project.hostname)!r}"
-        )
-        return None, warnings
+        return None, [
+            f"refusing to delete unmanaged user {username}: gecos {account.pw_gecos!r} does not "
+            f"match {managed_user_gecos(project.hostname)!r}. Check the account first. "
+            f"{manual_removal_advice(username, paths)}"
+        ]
+    if live:
+        hazard = removal_hazard(paths)
+        if hazard is not None:
+            raise BackupError(hazard)
+        prepare_backup_directory()
+    return AccountRemoval(username, paths, record, new_archive_path(username)), []
 
-    if home_path.exists():
-        rm_result = runner.run(["rm", "-f", str(backup_path)], check=not force)
-        warnings.extend(_forced_warnings(rm_result, force))
-        tar_result = runner.run(
-            [
-                "tar",
-                "--exclude",
-                str(checkout_path),
-                "-czf",
-                str(backup_path),
-                str(home_path),
-            ],
-            check=not force,
+
+def save_account(removal: AccountRemoval, options: CommonOptions) -> None:
+    """Write the archive. The services of the site must be stopped by now."""
+    if options.execution.mode is RunMode.LIVE:
+        wait_for_processes(removal.username)
+    # With the record, the archive also says how the site was set up.
+    write_archive(
+        CommandRunner(options.execution), (*removal.paths, removal.record), removal.archive
+    )
+
+
+def remove_saved_account(removal: AccountRemoval, options: CommonOptions) -> list[str]:
+    """Remove an account after `save_account` has succeeded, and return warnings."""
+    command = ["userdel", "-r", removal.username]
+    result = CommandRunner(options.execution).run(command, check=False)
+    if options.execution.mode is not RunMode.LIVE:
+        return []
+    if _find_account(removal.username) is not None:
+        raise CommandExecutionError(
+            f"command failed with exit code {result.returncode}: {shell_join(command)}. The backup "
+            f"is complete: {removal.archive}"
         )
-        warnings.extend(_forced_warnings(tar_result, force))
-        if tar_result.returncode == 0:
-            archive_planned = True
-    if user_record is not None:
-        userdel_result = runner.run(["userdel", "-r", project.username], check=not force)
-        warnings.extend(_forced_warnings(userdel_result, force))
-    return (backup_path if archive_planned else None), warnings
+    left = [path for path in removal.paths if os.path.lexists(path)]
+    return [
+        f"{path} was not removed and belongs to no account now. Everything in it is saved in "
+        f"{removal.archive}. If you do not need it here, run: rm -rf --one-file-system {path}"
+        for path in left
+    ]
+
+
+def _find_account(username: str) -> pwd.struct_passwd | None:
+    try:
+        return pwd.getpwnam(username)
+    except KeyError:
+        return None
 
 
 def normalize_static_site_permissions(project: DeployProject, options: CommonOptions) -> None:

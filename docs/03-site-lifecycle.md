@@ -386,12 +386,17 @@ deploy logs wiki
 
 `delete <name>` removes deploy metadata and Apache site config, regenerates TLS state, and restarts Apache.
 
-For deploy-managed source-backed sites it may also:
+If `deploy` created the account of the site, `delete` also
 
-- archive the home directory to `/home/<user>.tgz`, **without the checkout**
-- remove the Unix user and the home directory, including the checkout
+- saves the home directory in a [backup](#backups), **including the checkout**
+- removes the Unix user and the home directory
 
-This only happens when the project is marked as managing that user and the GECOS safety check matches. If another project uses the same account or home, both are left alone, with a warning.
+It removes nothing before the backup is complete. It leaves the account and its files alone, with a warning, if
+
+- another project uses the same account or home, or has its home inside this one
+- another account has the same home or one inside it
+- the comment of the account no longer names the site
+- you adopted or imported the site. Then the warning shows [commands that do the same by hand](05-adopting-legacy-sites.md#delete-behavior-for-adopted-sites).
 
 If another project has the same host name, `delete` writes the Apache file of that project instead of removing the name. See [Sites That Clash Already](#sites-that-clash-already).
 
@@ -406,10 +411,94 @@ If the record is [invalid](#invalid-records), `delete` removes the record and it
 
 For `go` sites, `delete` also removes the service and its `.before-confine` file, [if `deploy` wrote it](#services-of-go-sites).
 
-Force mode is for recovery cleanup:
+### The Order Of The Steps
+
+1. Check that the backup is possible. If not, nothing is changed.
+2. Remove the site from Apache and restart Apache. Stop the service of a `go` site.
+3. Wait up to 20 seconds until no program of the site's user runs. Otherwise it could change files during the backup.
+4. Write the backup and read it back.
+5. Remove the service, the account with its home, and at last the project record.
+
+If a step fails, `delete` stops. Up to step 4, all data is still there, but the site is offline. The message says what to do. Then run `deploy delete <name>` again, or bring the site back with `deploy restart <name>`. A repeated `delete` makes another complete backup, so look for superfluous ones afterwards.
+
+The usual reasons for a failed backup:
+
+| Message | What to do |
+|---|---|
+| `No space left on device` | Make room, or link `/var/backups/deploy` to a directory on a larger disk. Only root may be able to change that directory and those above it. |
+| `programs of ... still run` | Somebody is logged in, or a job runs. Look with `ps -u <user>`, then use the commands in the message. |
+| `file changed as we read it` | Something still writes to the home. Stop it. |
+| `... is mounted inside the home directory` | Unmount it. `userdel` would delete the files on it. |
+
+A home outside `/home`, from `--home`, is in the backup but is not removed. A warning shows the command for it. Remove it soon if you do not need it, because a later account could get the same user ID and then owns these files.
+
+### Force
 
 ```sh
 deploy delete --force broken-site
 ```
 
-`--force` continues cleanup best-effort and reports warnings instead of aborting on every failure.
+`--force` continues after errors and reports them as warnings. **It never removes files without a backup.** If the backup fails, the account and its home stay, also with `--force`. The project record is gone then, so the warning shows the commands that finish the work by hand.
+
+### Backups
+
+The backup of a site with the user `blog` is a file such as
+
+```text
+/var/backups/deploy/blog-2026-12-17T101502Z.tar.gz
+```
+
+The time is in UTC. In the JSON output, the path is `backup_archive`. Previews show the name for the time of the preview.
+
+The file contains the home with the checkout, the mailbox in `/var/spool/mail` if it is not empty, and the project record. Files of other users in the home are included. Symbolic links are saved as links. Sockets are left out, because they hold no data. It does not contain cron jobs, Apache logs, or the service file of a `go` site.
+
+**A backup contains the secrets of the site**, such as passwords in `.env` and SSH keys. Only root can read it. Keep it that way if you copy it. `deploy` never deletes or replaces a backup. When you are sure that you do not need one any more, remove it yourself. A file that ends in `.partial` is left from a run that was killed. It is incomplete, so you can remove it.
+
+To see what is inside:
+
+```sh
+ls -l /var/backups/deploy
+tar -tvzf /var/backups/deploy/blog-2026-12-17T101502Z.tar.gz
+```
+
+### Restore A Site
+
+First look at the old project record. It has the values for the next step:
+
+```sh
+tar -xzOf /var/backups/deploy/blog-2026-12-17T101502Z.tar.gz etc/projects/blog
+```
+
+Create the site again with the same user name. Do this before you unpack the backup, because the files need their owner:
+
+```sh
+deploy create static blog --hostname www.example.net \
+  --source-type git --source git@github.com:example/blog.git --username blog
+```
+
+Unpack the backup into a private directory:
+
+```sh
+mkdir -m 0700 /root/restore
+tar -C /root/restore -xpzf /var/backups/deploy/blog-2026-12-17T101502Z.tar.gz
+```
+
+This shows what the new site lacks, such as uploads, databases and `.env`:
+
+```sh
+diff -rq --no-dereference -x .git /root/restore/home/blog /home/blog | grep '^Only in /root'
+```
+
+Copy what you need, here a directory `uploads`. The files keep their owner:
+
+```sh
+cp -a --no-preserve=context /root/restore/home/blog/checkout/uploads /home/blog/checkout/
+```
+
+For a `go` site, stop the service before you copy a database, and start it afterwards. When the site works, remove the copy with your secrets:
+
+```sh
+rm -rf /root/restore
+```
+
+If somebody broke into the site, do not copy programs, SSH keys or hidden files such as `.bashrc` from the backup.

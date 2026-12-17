@@ -60,10 +60,3 @@ def source_backed_home(project: DeployProject) -> Path | None:
         return None
     home = project.home or default_home(project.username)
     return Path(home)
-
-
-def source_backed_backup_path(project: DeployProject) -> Path | None:
-    home_path = source_backed_home(project)
-    if home_path is None:
-        return None
-    return home_path.with_suffix(".tgz")

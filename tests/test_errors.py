@@ -560,4 +560,5 @@ def test_the_types_of_errors_do_not_change() -> None:
         "missing_program", "output_limit", "site_file", "file_content", "export",
         "create_preflight", "adopt_preflight", "service_unit", "update_preflight",
         "source_repository", "import_preflight", "root_required", "address_lookup",
+        "backup",
     }  # fmt: skip

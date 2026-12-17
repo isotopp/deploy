@@ -40,6 +40,9 @@ Lines that start with `# deploy itself:` describe steps without an external comm
 `<current branch of ...>` and `<updater named in ..., if any>` stand for values that only
 a real run reads.
 
+`delete` shows the name of the backup for the time of the preview. A real run has its own time,
+so two previews differ in this name.
+
 `<hidden>` stands for a password or token in an address, also in the copy of a project record.
 In `cmdlog.sh`, a comment comes before each command that does not work for this reason.
 
@@ -158,6 +161,7 @@ wrong.
 | `create_preflight`, `adopt_preflight`, `import_preflight`, `update_preflight` | The command refuses to start, because the server or the file to import does not fit. |
 | `site_clash` | A name, host name, port or account is [in use](03-site-lifecycle.md#names-and-ports-in-use). |
 | `service_unit` | The service belongs to the system or to another site, cannot be replaced, or does not keep running with `--confine`. |
+| `backup` | `delete` could not save the data of a site, so it kept the account and its files. |
 | `source_repository` | The local Git tree cannot be used. |
 | `site_file` | A file in the site's checkout cannot be used, such as `pyproject.toml`. |
 | `settings` | `/etc/deploy/config.json` is missing a value or damaged. |
@@ -181,8 +185,8 @@ the message names. Then:
   again.
 - **`adopt`:** run it again. If it says that the project exists already, run
   `deploy restart <name>` instead.
-- **`delete`:** run it again. If the project no longer exists, the account of the site may be
-  left. Remove it as described below.
+- **`delete`:** run it again. It removes the project record last, so this works until everything
+  is gone. [Delete](03-site-lifecycle.md#delete) explains what is saved, and when.
 - **`create`:** run it again. If it says that the project exists already, the site is complete,
   so run `deploy restart <name>` instead. If it says that the user exists already, an earlier
   `create` may have left the account behind. The message then has the command that removes it.

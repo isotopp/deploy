@@ -143,12 +143,21 @@ If you delete an adopted source-backed site, `deploy` removes:
 
 It does not stop or remove the service of a `go` site, unless `deploy` wrote it. It names the service in a warning.
 
-It does not remove the user automatically. Instead it warns and tells you to inspect and run the archival and `userdel` commands manually if you really want that.
+It does not remove the account, because `deploy` did not create it. It may have files that do not belong to the site, or be the account that you work with. A warning shows the commands to save and remove it by hand, here for the user `kris-web`:
 
-Example warning shape:
+```sh
+f=/var/backups/deploy/kris-web-$(date -u +%Y-%m-%dT%H%M%SZ).tar.gz &&
+! ps -u kris-web &&
+install -d -m 0700 /var/backups/deploy &&
+(umask 077; set -C; tar -C / --sparse -czf - -- home/kris-web > "$f.partial") &&
+gzip --test "$f.partial" &&
+mv -n "$f.partial" "$f" &&
+userdel -r kris-web
+```
 
-- deploy refuses to delete unmanaged user `kris-web`
-- it shows you the `tar --exclude ...` and `userdel -r ...` commands to run manually after inspection
+**`userdel -r` deletes the account with all its files.** Check first that nobody needs it. Copy the commands from the output of `deploy` and paste them together into a root shell. Each `&&` makes sure that the next command runs only if the one before it worked. So the account stays if one of its programs still runs or if the backup fails.
+
+The [backup](03-site-lifecycle.md#backups) follows the same rules as one that `deploy` makes, but has no project record. If something goes wrong, a file that ends in `.partial` can stay behind. Remove it.
 
 ## Update Behavior For Adopted Sites
 

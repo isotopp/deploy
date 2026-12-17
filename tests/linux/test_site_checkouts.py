@@ -228,7 +228,6 @@ def test_planted_programs_never_run_as_root(deploy_cli, blog) -> None:
         assert set(log.read_text().split()) == {site_user}
     finally:
         log.unlink(missing_ok=True)
-        Path("/home/blog.tgz").unlink(missing_ok=True)
 
 
 def test_a_relative_source_stays_the_same_repository(deploy_cli, source_repository) -> None:
@@ -293,7 +292,6 @@ def test_delete_removes_only_the_old_entries_of_that_site(deploy_cli, old_blog) 
 
     result = deploy_cli("delete", "blog")
 
-    Path("/home/blog.tgz").unlink()
     assert result.returncode == 0, result.stderr
     assert safe_directories() == [
         str(old_blog.path),
