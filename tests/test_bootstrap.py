@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from deploy.apache_bootstrap import run_bootstrap
 from deploy.runtime import ExecutionContext, RunMode
 from deploy.settings import DeployPaths, DeploySettings
@@ -91,6 +93,29 @@ def test_bootstrap_default_writes_added_files_and_include(tmp_path) -> None:
     assert settings.paths.apache_sites_include in httpd_conf
 
 
+def test_bootstrap_default_changes_only_the_files_that_operators_install(tmp_path) -> None:
+    settings = make_settings(tmp_path)
+    paths = settings.paths
+    with paths.httpd_conf.open("a", encoding="utf-8") as httpd_conf:
+        httpd_conf.write(f"{paths.apache_sites_include}\n")
+    stage = tmp_path / "stage"
+
+    run_bootstrap(
+        settings=settings,
+        context=ExecutionContext(mode=RunMode.CONFIGTEST, configtest_prefix=stage),
+        mode_all=False,
+        mode_ip_only=False,
+    )
+
+    staged = {Path("/") / path.relative_to(stage) for path in stage.rglob("*") if path.is_file()}
+    # The stage also holds the log of commands that a live run would execute.
+    assert staged - {Path("/cmdlog.sh")} == {
+        paths.apache_macros_config, paths.apache_tls_config, paths.httpd_conf,
+    }  # fmt: skip
+    staged_httpd = stage / paths.httpd_conf.relative_to(paths.httpd_conf.anchor)
+    assert staged_httpd.read_bytes() == paths.httpd_conf.read_bytes()
+
+
 def test_bootstrap_ip_only_updates_ip_lines(tmp_path, monkeypatch) -> None:
     settings = make_settings(tmp_path)
     monkeypatch.setattr("deploy.apache_bootstrap.fetch_external_ip", lambda: "8.8.8.8")
@@ -171,3 +196,8 @@ def test_bootstrap_all_logs_rotation_and_writes_managed_files(tmp_path, monkeypa
     ).read_text(encoding="utf-8")
     assert "grafana.home.koehntopp.de" in staged_ssldomain
     assert "webauthn.home.koehntopp.de" in staged_ssldomain
+    staged_httpd = (
+        tmp_path / "stage" / settings.paths.httpd_conf.relative_to(settings.paths.httpd_conf.anchor)
+    ).read_text(encoding="utf-8")
+    options = [line.split() for line in staged_httpd.splitlines() if "Options " in line]
+    assert options == [["Options", "SymLinksIfOwnerMatch"], ["Options", "None"]]

@@ -7,6 +7,7 @@ import pwd
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,8 @@ SYSTEM_PATHS = (
     Path("/etc/systemd/system"),
     Path("/etc/logrotate.d"),
     Path("/root/.gitconfig"),
+    Path("/var/www"),
+    Path("/var/lib/httpd"),
 )
 
 
@@ -148,3 +151,101 @@ def source_repository(
 
     for path in created:
         _remove(path)
+
+
+@dataclass(frozen=True)
+class Response:
+    status: int
+    body: str
+
+
+@dataclass
+class ApacheServer:
+    """The real Apache, reached over the loopback by any site's hostname."""
+
+    certificate: Path
+    _process: subprocess.Popen[bytes] | None = None
+
+    def add_site(self, hostname: str, configuration: str) -> None:
+        """Write a site file by hand, for sites that `deploy create` cannot make here."""
+        sites = Path("/etc/httpd/conf.sites.d")
+        (sites / f"{hostname}.conf").write_text(configuration + "\n", encoding="utf-8")
+
+    def restart(self) -> None:
+        """Start Apache with the configuration now on disk."""
+        self.stop()
+        # mod_md would answer 503 until it gets a certificate, which needs a network.
+        Path("/etc/httpd/conf.d/ssldomain.conf").write_text(
+            "ServerName localhost\n"
+            f"SSLCertificateFile {self.certificate}\n"
+            f"SSLCertificateKeyFile {self.certificate.with_suffix('.key')}\n",
+            encoding="utf-8",
+        )
+        # In the foreground, because nothing in the container reaps a daemon.
+        self._process = subprocess.Popen(["httpd", "-DFOREGROUND"])
+        deadline = time.monotonic() + 15
+        while self._curl("https://localhost/").returncode != 0:
+            assert self._process.poll() is None, "Apache refused to start; see its output"
+            assert time.monotonic() < deadline, "Apache did not answer in time"
+            time.sleep(0.1)
+
+    def stop(self) -> None:
+        if self._process is not None:
+            self._process.terminate()
+            self._process.wait(timeout=15)
+            self._process = None
+
+    def get(self, hostname: str, path: str, *, scheme: str = "https") -> Response:
+        """Request `path` exactly as written, without following redirects."""
+        result = self._curl(f"{scheme}://{hostname}{path}")
+        assert result.returncode == 0, f"{path}: {result.stderr}"
+        body, _, status = result.stdout.rpartition("\n")
+        return Response(int(status), body)
+
+    @staticmethod
+    def _curl(url: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                "curl", "--silent", "--show-error", "--insecure", "--path-as-is", "--globoff",
+                "--max-time", "10", "--connect-to", "::127.0.0.1:",
+                "--write-out", "\\n%{http_code}", url,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )  # fmt: skip
+
+
+@pytest.fixture
+def apache(
+    deploy_cli: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
+) -> Iterator[ApacheServer]:
+    """Fedora's Apache after a plain `deploy bootstrap-apache`, not yet started.
+
+    Create the sites first, then call `restart`.
+    """
+    # The packaged ssl.conf names this certificate, which the package does not create.
+    certificate = Path("/etc/pki/tls/certs/localhost.crt")
+    packaged_key = Path("/etc/pki/tls/private/localhost.key")
+    server = ApacheServer(tmp_path / "server.crt")
+    key = server.certificate.with_suffix(".key")
+    subprocess.run(
+        [
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-subj", "/CN=localhost", "-keyout", key, "-out", server.certificate,
+        ],
+        capture_output=True,
+        check=True,
+    )  # fmt: skip
+    shutil.copy(server.certificate, certificate)
+    shutil.copy(key, packaged_key)
+    # systemd normally creates this directory.
+    Path("/run/httpd").mkdir(exist_ok=True)
+    bootstrapped = deploy_cli("bootstrap-apache")
+    assert bootstrapped.returncode == 0, bootstrapped.stderr
+
+    yield server
+
+    server.stop()
+    certificate.unlink()
+    packaged_key.unlink()

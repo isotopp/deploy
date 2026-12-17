@@ -42,7 +42,7 @@ DocumentRoot "/var/www/html"
 </Directory>
 
 <Directory "/var/www/html">
-    Options Indexes FollowSymLinks
+    Options SymLinksIfOwnerMatch
     AllowOverride None
     Require all granted
 </Directory>
@@ -254,17 +254,29 @@ def proxy_macros_content() -> str:
 
 
 def macros_conf_content() -> str:
-    return """<Macro VHost $host>
+    return """# Publish the files below $docroot, except hidden ones. Document roots are often
+# Git checkouts, which contain .git and may contain .env.
+# Apache applies Location sections after all Directory and Files sections, so no
+# grant for a directory can undo the denial. It sees the decoded address.
+<Macro ServeFiles $docroot>
+    <Directory $docroot>
+        Options SymLinksIfOwnerMatch
+        AllowOverride None
+        Require all granted
+    </Directory>
+    # A hidden name below the top level, or at the top level unless it is .well-known.
+    <LocationMatch "(?!^)/\\.|^/\\.(?!well-known(?:/|$))">
+        Require all denied
+    </LocationMatch>
+</Macro>
+
+<Macro VHost $host>
     <VirtualHost *:80>
         ServerName $host
         ServerAdmin kristian.koehntopp@gmail.com
 
         DocumentRoot /var/www/$host
-        <Directory /var/www/$host>
-            Options Indexes FollowSymLinks
-            AllowOverride None
-            Require all granted
-        </Directory>
+        Use ServeFiles /var/www/$host
         ErrorLog /var/log/httpd/error-$host.log
         CustomLog /var/log/httpd/access-$host.log combined
 
@@ -277,11 +289,7 @@ def macros_conf_content() -> str:
         ServerAdmin kristian.koehntopp@gmail.com
 
         DocumentRoot /var/www/$host
-        <Directory /var/www/$host>
-            Options Indexes FollowSymLinks
-            AllowOverride None
-            Require all granted
-        </Directory>
+        Use ServeFiles /var/www/$host
 
         ErrorLog /var/log/httpd/error-$host.log
         CustomLog /var/log/httpd/access-$host.log combined
@@ -296,11 +304,7 @@ def macros_conf_content() -> str:
         ServerAdmin kristian.koehntopp@gmail.com
 
         DocumentRoot $docroot
-        <Directory $docroot>
-            Options Indexes FollowSymLinks
-            AllowOverride None
-            Require all granted
-        </Directory>
+        Use ServeFiles $docroot
         ErrorLog /var/log/httpd/error-$host.log
         CustomLog /var/log/httpd/access-$host.log combined
 
@@ -313,11 +317,7 @@ def macros_conf_content() -> str:
         ServerAdmin kristian.koehntopp@gmail.com
 
         DocumentRoot $docroot
-        <Directory $docroot>
-            Options Indexes FollowSymLinks
-            AllowOverride None
-            Require all granted
-        </Directory>
+        Use ServeFiles $docroot
 
         ErrorLog /var/log/httpd/error-$host.log
         CustomLog /var/log/httpd/access-$host.log combined
@@ -334,11 +334,7 @@ def macros_conf_content() -> str:
         ServerAdmin kristian.koehntopp@gmail.com
 
         DocumentRoot /var/www/$host
-        <Directory /var/www/$host>
-            Options Indexes FollowSymLinks
-            AllowOverride None
-            Require all granted
-        </Directory>
+        Use ServeFiles /var/www/$host
         ErrorLog /var/log/httpd/error-$host.log
         CustomLog /var/log/httpd/access-$host.log combined
 
@@ -352,25 +348,34 @@ def macros_conf_content() -> str:
         ServerName $host
         ServerAdmin kristian.koehntopp@gmail.com
 
+        # The application answers everything outside /static, so no file needs a
+        # document root. This one only applies if the WSGI setup is broken, and must
+        # not be $appdir, where the source code is.
         DocumentRoot /var/www/$host
         <Directory /var/www/$host>
-            Options Indexes FollowSymLinks
-            AllowOverride None
-            Require all granted
+            Require all denied
         </Directory>
 
         Alias /static $appdir/$title/static
+        <Directory $appdir/$title/static>
+            Require all granted
+        </Directory>
+        <LocationMatch "(?s)^/static(?=/).*/\\.">
+            Require all denied
+        </LocationMatch>
 
         WSGIDaemonProcess $title processes=5 threads=2 user=$unixuser group=$unixgroup \\
             display-name=%{GROUP} maximum-requests=100 python-home=$appdir/venv \\
             python-path=$appdir/src
         WSGIProcessGroup $title
-        DocumentRoot $appdir
         WSGIScriptAlias / $appdir/app.wsgi
         <Directory $appdir>
-            Options Indexes FollowSymlinks
+            Options SymLinksIfOwnerMatch
             AllowOverride None
-            Require all granted
+            Require all denied
+            <Files app.wsgi>
+                Require all granted
+            </Files>
         </Directory>
 
         ErrorLog /var/log/httpd/error-$host.log

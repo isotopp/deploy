@@ -22,6 +22,18 @@ Generated Apache shape:
 Use StaticVHost www.snackbag.net /home/snackbag/checkout
 ```
 
+The checkout is the document root, so every file in it is public, with these exceptions:
+
+- Files and directories whose name starts with a dot are refused at any depth. Only
+  `/.well-known/` at the top level works, and dotted names inside it are refused too.
+- A symbolic link works only if the link and its target have the same owner. `deploy`
+  gives the checkout, links included, to the site user, so links to files of other users
+  are refused.
+- A directory without an `index.html` is refused; its contents are not listed.
+
+Do not rely on this to hide secrets. Keep passwords and keys out of the repository. A
+link from a visible name to a hidden file of the same owner publishes that file.
+
 ## Wsgi
 
 `wsgi` is for a Python WSGI application with a deployed checkout and `uv sync`.
@@ -48,6 +60,10 @@ Expected project layout:
 - `uv lock`
 - WSGI entrypoint such as `app.wsgi`
 - deployed tree readable by Apache
+
+Apache serves `<checkout>/<project name>/static` under `/static`, with the same rules as a
+static site, but without an exception for `.well-known`. The application answers every
+other address, including hidden names. Apache serves no other file from the checkout.
 
 ## Redirect
 
@@ -145,6 +161,10 @@ Use `custom` when:
 - the site needs complicated path-based proxy rules
 - the site needs unusual headers or rewrites
 - you want deploy to manage the file without first designing a schema
+
+A hand-written site must protect hidden files itself. Inside its virtual host,
+`Use ServeFiles /path/to/document-root` grants access to that directory under the same
+rules as a static site.
 
 Examples:
 

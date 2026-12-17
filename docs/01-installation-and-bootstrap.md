@@ -121,3 +121,33 @@ deploy --configtest /root/httpd-ip bootstrap-apache --ip --additional-ip 5.9.55.
 diff -u /etc/httpd/conf/httpd.conf /root/httpd-ip/etc/httpd/conf/httpd.conf
 deploy bootstrap-apache --ip --additional-ip 5.9.55.232
 ```
+
+## Upgrading A Running Server
+
+Upgrading `deploy` does not change the Apache configuration on disk. To apply changes
+to the shared macros, such as the rule that keeps `.git` and `.env` private, rewrite
+them and restart Apache:
+
+```sh
+cd ~/Source/deploy
+git pull
+uv tool install --reinstall .
+deploy bootstrap-apache
+apachectl configtest
+systemctl restart httpd
+```
+
+The plain command is enough for all sites that `deploy` generated. Do not use `--all`
+for this: it replaces the host baseline.
+
+Then check each site. Both requests must be refused, with status 403:
+
+```sh
+curl -sI https://www.example.net/.git/config
+curl -sI https://www.example.net/.env
+```
+
+Versions up to 1.0.5 published every file in a static site's checkout, including its Git
+history and any access token in a remote URL. Replace every password, token and key that
+such a site's repository or checkout has ever contained. Hiding the files now does not
+help if somebody has already copied them.
