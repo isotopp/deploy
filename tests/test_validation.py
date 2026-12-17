@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from deploy.cli import main
-from deploy.errors import ProjectValidationError
+from deploy.errors import AdoptPreflightError, ProjectValidationError
 
 DOCS = sorted((Path(__file__).parents[1] / "docs").glob("*.md"))
 NAME_COMMANDS = ("show", "export", "import", "delete", "restart", "start", "stop", "update", "logs")
@@ -210,6 +210,16 @@ def test_refuses_homes(host, home) -> None:
 )
 def test_accepts_homes(host, home) -> None:
     assert host.run(*site("static", command="adopt", home=home)) == 0
+
+
+@pytest.mark.parametrize("mode", [("--dry-run",), None])
+@pytest.mark.parametrize("kind", ["static", "wsgi", "go"])
+@pytest.mark.parametrize("username", ["root", "apache"])
+def test_adopt_refuses_system_accounts_by_name_in_every_mode(host, mode, kind, username) -> None:
+    before = host.files()
+    with pytest.raises(AdoptPreflightError, match=f"{username} is a system account"):
+        host.run(*site(kind, command="adopt", username=username), mode=mode)
+    assert host.files() == before
 
 
 @pytest.mark.parametrize(

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pwd
-import re
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -16,42 +14,6 @@ from .source_backed import ensure_adoptable_source_backed_target
 
 SourceBackedProject = StaticSiteProject | WsgiSiteProject | GoSiteProject
 
-LOGIN_DEFS = Path("/etc/login.defs")
-# The second is the account in the Apache configuration that `bootstrap-apache` writes.
-_SYSTEM_ACCOUNTS = frozenset({"root", "apache"})
-
-
-def _normal_user_range() -> tuple[int, int]:
-    limits = {"UID_MIN": 1000, "UID_MAX": 60000}
-    try:
-        text = LOGIN_DEFS.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        text = ""
-    for key, value in re.findall(r"^[ \t]*(UID_MIN|UID_MAX)[ \t]+([0-9]+)", text, re.MULTILINE):
-        limits[key] = int(value)
-    return limits["UID_MIN"], limits["UID_MAX"]
-
-
-def _refuse_system_account(username: str, *, live: bool) -> None:
-    if username in _SYSTEM_ACCOUNTS:
-        raise ImportPreflightError(
-            f"{username} is a system account and cannot own a site. "
-            "Change username in the import file to a normal user."
-        )
-    if not live:
-        return
-    try:
-        uid = pwd.getpwnam(username).pw_uid
-    except KeyError:
-        return  # ensure_adoptable_source_backed_target reports missing accounts.
-    lowest, highest = _normal_user_range()
-    if uid == 0 or not lowest <= uid <= highest:
-        raise ImportPreflightError(
-            f"{username} is a system account and cannot own a site: its user ID {uid} is outside "
-            f"the range for normal users on this host, {lowest} to {highest}. "
-            "Change username in the import file to a normal user."
-        )
-
 
 def check_imported_project(
     project: DeployProject, existing: DeployProject | None, options: CommonOptions
@@ -60,7 +22,6 @@ def check_imported_project(
     if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
         return project, []
     live = options.execution.mode is RunMode.LIVE
-    _refuse_system_account(project.username, live=live)
     # An absolute project_dir is valid only without a home, so this also refuses that.
     project = replace(
         project,
