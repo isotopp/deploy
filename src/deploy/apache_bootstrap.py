@@ -548,27 +548,6 @@ def ensure_include(text: str, include_line: str) -> str:
     return f"{text}{include_line}\n"
 
 
-def existing_ssldomain_hostnames(path: Path, fqdn: str) -> list[str]:
-    if not path.exists():
-        return []
-    text = path.read_text(encoding="utf-8")
-    for line in text.splitlines():
-        if not line.startswith("MDomain "):
-            continue
-        hostnames = line.removeprefix("MDomain ").split()
-        return [hostname for hostname in hostnames if hostname != fqdn]
-    return []
-
-def merge_hostnames(required: list[str], existing: list[str]) -> list[str]:
-    seen: set[str] = set()
-    merged: list[str] = []
-    for hostname in [*required, *existing]:
-        if hostname not in seen:
-            seen.add(hostname)
-            merged.append(hostname)
-    return merged
-
-
 @dataclass(frozen=True)
 class BootstrapResult:
     written: dict[str, Path]

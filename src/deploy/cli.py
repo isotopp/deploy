@@ -416,7 +416,6 @@ def common_options(args: argparse.Namespace) -> CommonOptions:
     )
     return CommonOptions(
         json_output=args.json_output,
-        verbose=args.verbose,
         execution=execution,
         project_dir=args.project_dir,
         apache_sites_dir=args.apache_sites_dir,

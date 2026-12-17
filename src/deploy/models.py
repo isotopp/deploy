@@ -168,10 +168,6 @@ def _check_source_backed(project: StaticSiteProject | WsgiSiteProject | GoSitePr
     check_project_dir(project.project_dir, home=project.home)
 
 
-def project_type_to_command_name(project_type: ProjectType) -> str:
-    return project_type.replace("_", "-")
-
-
 def command_name_to_project_type(name: str) -> ProjectType:
     normalized = name.replace("-", "_")
     if normalized not in {
