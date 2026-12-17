@@ -551,6 +551,7 @@ def ensure_include(text: str, include_line: str) -> str:
 @dataclass(frozen=True)
 class BootstrapResult:
     written: dict[str, Path]
+    ip_only: bool
     admin_email: str
     external_ip: str | None = None
     additional_ips: tuple[str, ...] = ()
@@ -707,7 +708,6 @@ def run_bootstrap(
     settings: DeploySettings,
     context: ExecutionContext,
     mode_all: bool,
-    mode_ip_only: bool,
     admin_email: str | None = None,
     look_up_ip: bool = False,
     additional_ips: list[str] | None = None,
@@ -718,8 +718,10 @@ def run_bootstrap(
     `check` asks Apache whether it accepts the written files, and raises an error if not.
 
     Without `admin_email`, the address of an earlier run is used. The server's external
-    address may see the status page with `mode_ip_only`, or with `look_up_ip` in other modes.
+    address may see the status page with `look_up_ip`, which without `mode_all` changes nothing
+    else.
     """
+    ip_only = look_up_ip and not mode_all
     settings_file = settings.paths.deploy_config
     stored = load_stored_settings(settings_file)
     if admin_email is None:
@@ -730,7 +732,7 @@ def run_bootstrap(
     fs = FileSystem(context)
     runner = CommandRunner(context)
     extra_ips = check_additional_addresses(additional_ips or [])
-    external_ip = fetch_external_ip() if mode_ip_only or look_up_ip else None
+    external_ip = fetch_external_ip() if look_up_ip else None
     status_addresses = [*([external_ip] if external_ip else []), *extra_ips]
 
     if mode_all:
@@ -742,7 +744,7 @@ def run_bootstrap(
             raise
         _keep_backup(settings, runner)
     else:
-        if mode_ip_only:
+        if ip_only:
             written = bootstrap_ip_only(settings, fs, status_addresses)
         else:
             written = bootstrap_added_files(settings, fs, email, status_addresses)
@@ -755,12 +757,12 @@ def run_bootstrap(
             httpd_conf = settings.paths.httpd_conf
             text = httpd_conf.read_text(encoding="utf-8", errors="replace")
             warnings += old_status_warnings(text, httpd_conf)
-    if mode_ip_only and not defines_status_page(settings.paths.apache_macros_config):
+    if ip_only and not defines_status_page(settings.paths.apache_macros_config):
         warnings.append(
             "the shared configuration is from an earlier version of deploy, so nobody can see "
             "the status page yet. Run `deploy bootstrap-apache` as well"
         )
-    if mode_ip_only and admin_email is not None:
+    if ip_only and admin_email is not None:
         warnings.append(
             "--ip does not change the address that Apache uses. "
             "Run `deploy bootstrap-apache` to apply it"
@@ -772,6 +774,7 @@ def run_bootstrap(
 
     return BootstrapResult(
         written=written,
+        ip_only=ip_only,
         admin_email=email,
         external_ip=external_ip,
         additional_ips=tuple(extra_ips),

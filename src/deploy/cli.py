@@ -836,7 +836,6 @@ def _run_command(args: argparse.Namespace, options: CommonOptions) -> int:
     if args.command == "bootstrap-apache":
         return bootstrap_apache(
             args.bootstrap_all,
-            args.look_up_ip and not args.bootstrap_all,
             options,
             look_up_ip=args.look_up_ip,
             additional_ips=args.additional_ips,

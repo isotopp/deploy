@@ -957,20 +957,18 @@ If you do not accept it, do not restart Apache."""
 
 def bootstrap_apache(
     mode_all: bool,
-    mode_ip_only: bool,
     options: CommonOptions,
     *,
     look_up_ip: bool,
     additional_ips: list[str],
     admin_email: str | None,
 ) -> int:
-    flag = " --all" if mode_all else " --ip" if mode_ip_only else ""
+    flag = " --all" if mode_all else " --ip" if look_up_ip else ""
     with ApacheChange(options, f"bootstrap-apache{flag}", None) as change:
         result = run_bootstrap(
             settings=DeploySettings(),
             context=options.execution,
             mode_all=mode_all,
-            mode_ip_only=mode_ip_only,
             admin_email=admin_email,
             look_up_ip=look_up_ip,
             additional_ips=additional_ips,
@@ -986,7 +984,7 @@ def bootstrap_apache(
         "bootstrap_apache",
         {
             "all": mode_all,
-            "ip_only": mode_ip_only,
+            "ip_only": result.ip_only,
             "additional_ips": result.additional_ips,
             "written": result.written,
             "external_ip": result.external_ip,
@@ -995,7 +993,7 @@ def bootstrap_apache(
         },
         [
             ("bootstrap_all", mode_all),
-            ("bootstrap_ip_only", mode_ip_only),
+            ("bootstrap_ip_only", result.ip_only),
             ("admin_email", result.admin_email),
             ("additional_ips", ", ".join(result.additional_ips) or None),
             ("external_ip", result.external_ip),
