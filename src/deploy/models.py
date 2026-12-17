@@ -19,6 +19,9 @@ from .validation import (
     check_username,
 )
 
+# Records hold these only when they are on, so that other records do not change.
+SITE_OPTIONS = ("directory_listing", "allow_dotfiles")
+
 ProjectType = Literal["static_site", "redirect_site", "wsgi_site", "proxy", "custom", "go_site"]
 SourceType = Literal["git", "local_git"]
 
@@ -32,12 +35,20 @@ class BaseProject:
     def __post_init__(self) -> None:
         check_project_name(self.name)
         check_hostname("hostname", self.hostname)
+        for option in SITE_OPTIONS:
+            # Records may hold any JSON value, and "off" would count as true.
+            if not isinstance(getattr(self, option, False), bool):
+                raise ProjectValidationError(f"invalid field: {option}")
 
     def to_record(self) -> dict[str, Any]:
         data = asdict(self)
         data["type"] = data.pop("project_type")
         data["project"] = data.pop("name")
-        return {key: value for key, value in data.items() if value is not None}
+        return {
+            key: value
+            for key, value in data.items()
+            if value is not None and not (key in SITE_OPTIONS and value is False)
+        }
 
 
 @dataclass(frozen=True)
@@ -54,15 +65,6 @@ class StaticSiteProject(BaseProject):
     def __post_init__(self) -> None:
         super().__post_init__()
         _check_source_backed(self)
-        # Records may hold any JSON value, and "off" would count as true.
-        if not isinstance(self.directory_listing, bool):
-            raise ProjectValidationError("invalid field: directory_listing")
-
-    def to_record(self) -> dict[str, Any]:
-        data = super().to_record()
-        if not self.directory_listing:
-            del data["directory_listing"]
-        return data
 
 
 @dataclass(frozen=True)
@@ -83,6 +85,7 @@ class WsgiSiteProject(BaseProject):
     home: str | None = None
     managed_user: bool = True
     managed_checkout: bool = True
+    allow_dotfiles: bool = False
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -138,6 +141,7 @@ class GoSiteProject(BaseProject):
     managed_checkout: bool = True
     binary_name: str | None = None
     service_name: str | None = None
+    allow_dotfiles: bool = False
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -303,6 +307,7 @@ def project_from_record(record: dict[str, Any], *, name: str | None = None) -> D
             home=_optional_str(record, "home") or None,
             managed_user=_managed_user_value(record),
             managed_checkout=_managed_checkout_value(record),
+            allow_dotfiles=record.get("allow_dotfiles", False),
         )
 
     if project_type == "custom":
@@ -334,6 +339,7 @@ def project_from_record(record: dict[str, Any], *, name: str | None = None) -> D
             managed_checkout=_managed_checkout_value(record),
             binary_name=_optional_str(record, "binary_name") or None,
             service_name=_optional_str(record, "service_name") or None,
+            allow_dotfiles=record.get("allow_dotfiles", False),
         )
 
     upstream_port = record.get("upstream_port", record.get("port"))

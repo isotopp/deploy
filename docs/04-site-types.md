@@ -102,8 +102,9 @@ The checkout is the document root, so every file in it is public, with these exc
 - A directory without an `index.html` is refused; its contents are not listed unless you
   allow [directory listings](#directory-listings).
 
-Do not rely on this to hide secrets. Keep passwords and keys out of the repository. A
-link from a visible name to a hidden file of the same owner publishes that file.
+Do not rely on this to hide secrets. Keep passwords and keys out of the repository.
+**A link with a normal name to a hidden file of the same owner publishes that file.** If
+`settings.txt` is a link to `.env`, visitors can read your `.env` at `/settings.txt`.
 
 ### Directory Listings
 
@@ -170,7 +171,43 @@ Expected project layout:
 
 Apache serves `<checkout>/<project name>/static` under `/static`, with the same rules as a
 static site, but without an exception for `.well-known`. The application answers every
-other address, including hidden names. Apache serves no other file from the checkout.
+other address, except [hidden ones](#hidden-addresses). Apache serves no other file from the
+checkout.
+
+### Hidden Addresses
+
+A `wsgi` or `go` application runs in its checkout, next to `.git` and perhaps `.env`. A
+mistake in its code could publish them. So from version 2.0.0 on, Apache answers 403 to
+every address with a part that starts with a dot, such as `/.env` or `/docs/.git/config`,
+and the application never sees the request. Two things still reach it:
+
+- `/.well-known/` at the top level, but not dotted names inside it
+- dots elsewhere, as in `/page.html` or `/search?file=.env`
+
+If the application needs such addresses, give `create` or `adopt` the option
+`--allow-dotfiles`:
+
+```sh
+deploy create wsgi files \
+  --hostname files.example.net \
+  --source-type git \
+  --source https://git.example.net/files.git \
+  --username files \
+  --allow-dotfiles
+```
+
+Then the application gets all addresses and has to protect its own files. The option does
+not open `/static` of a `wsgi` site: Apache serves that from the checkout and still refuses
+hidden names there.
+
+The record stores `"allow_dotfiles": true`. Without this field, hidden addresses are
+refused. `deploy show files` displays the setting. To change it for an existing site, add or
+remove the field in `/etc/projects/<name>`, then run `deploy restart <name>`.
+
+The rule is in the shared macros. After upgrading `deploy`, follow
+[step 2 of the upgrade](06-upgrading-from-1.0.5.md#step-2-hide-private-files), which also
+says what to do for `go` sites. With older macros, sites work as before, but hidden addresses
+reach the application.
 
 ## Redirect
 
@@ -207,6 +244,9 @@ Generated Apache shape:
 ```apache
 Use ProxyVHost grafana.snackbag.net 3000
 ```
+
+The backend gets every address unchanged, including those with names that start with a dot.
+It has to protect its own files.
 
 Use `--upstream-host` for a backend on another address. For HTTPS, pass `--upstream-scheme https` and use an upstream host name that matches the certificate. The HTTP Host header and TLS SNI use the upstream name for HTTPS. The public request host is forwarded in `X-Forwarded-Host`. For a private CA or a self-signed backend certificate, pass `--upstream-ca-file /path/to/ca.pem`. HTTPS uses the RPM system CA bundle when that option is omitted. Use `custom` for applications that need path rewrites or multiple upstreams.
 
@@ -251,8 +291,11 @@ deploy create go wiki \
 Generated Apache shape:
 
 ```apache
+Define refuse-dotfiles-wiki.snackbag.net
 Use ProxyVHost wiki.snackbag.net 3001
 ```
+
+Apache refuses [hidden addresses](#hidden-addresses), unless you add `--allow-dotfiles`.
 
 Create also handles:
 
@@ -269,9 +312,8 @@ Use `custom` when:
 - the site needs unusual headers or rewrites
 - you want deploy to manage the file without first designing a schema
 
-A hand-written site must protect hidden files itself. Inside its virtual host,
-`Use ServeFiles /path/to/document-root` grants access to that directory under the same
-rules as a static site.
+A `custom` project can contain anything, so read [Hidden Files In Hand-Written
+Sites](#hidden-files-in-hand-written-sites) before you publish a directory with one.
 
 Examples:
 
@@ -279,3 +321,51 @@ Examples:
 - a mixed static and alias-heavy site
 - a manual Artifactory vhost
 
+## Hidden Files In Hand-Written Sites
+
+This section is about Apache configuration that you wrote yourself: in a `custom` project,
+in a file of your own, or the default site in `/var/www/html`.
+
+**Versions before 2.0.0 do not protect hidden files in these sites.** `deploy version` shows
+which one you have. With 1.1.0, add `Use ServeFiles`, described below, or make sure that the
+directory contains nothing private.
+
+From version 2.0.0 on, Apache refuses hidden files on the whole server, as soon as you have
+run `deploy bootstrap-apache` and restarted Apache:
+
+- Files whose name starts with a dot, and everything in directories whose name starts with
+  a dot, answer 403. Rules such as `Require all granted` do not change that, and neither do
+  `.htaccess` files.
+- `/.well-known/` at the top level works, but not hidden names inside it.
+- A document root may be below a hidden directory, such as `/home/kris/.sites/www`. Only
+  names below the document root count. For an `Alias`, the whole path counts: one that leads
+  to `/home/kris/.photos` answers 403 until you allow it as shown below.
+- The rule is about files. Requests that Apache passes to another server with `ProxyPass`,
+  or to an application, are not affected.
+- A link with a normal name to a hidden file is still served.
+
+In any version since 1.1.0, `Use ServeFiles /path/to/document-root` inside the virtual host
+grants access to a directory under the same rules as a static site. It also refuses links to
+files of other users, and directory listings. We recommend it for every directory that you
+publish.
+
+To publish one hidden name anyway, allow it with an `<If>` section inside the virtual host.
+This site publishes the file `/.config.json` and the directory `/.downloads/`:
+
+```apache
+<VirtualHost *:443>
+    ServerName www.example.net
+    SSLEngine On
+    DocumentRoot /var/www/www.example.net
+    Use ServeFiles /var/www/www.example.net
+
+    <If "%{REQUEST_URI} == '/.config.json' || %{REQUEST_URI} =~ m#^/\.downloads/#">
+        Require all granted
+    </If>
+</VirtualHost>
+```
+
+It must be an `<If>` section. Apache ignores the permission in a `<Directory>`, `<Files>` or
+`<Location>` section here. Name exactly what you want to publish. An `<If>` section with
+`Require all granted` and a wider condition opens hidden files as well, also one that you
+wrote earlier for another purpose.

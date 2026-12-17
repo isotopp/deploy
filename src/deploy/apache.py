@@ -56,10 +56,12 @@ def _render_site_body(project: DeployProject, *, fragment_content: str | None = 
         )
     if isinstance(project, WsgiSiteProject):
         appdir = f"{project.home}/{project.project_dir}" if project.home else project.project_dir
+        # PyApp refuses hidden addresses unless this name is defined.
+        dotfiles = f"Define allow-dotfiles-{project.hostname}\n" if project.allow_dotfiles else ""
         return (
             "\n#   PyApp $host             $title             $appdir"
             "                             $unixuser         $unixgroup\n"
-            f"Use PyApp {project.hostname} {project.name}   {appdir}   "
+            f"{dotfiles}Use PyApp {project.hostname} {project.name}   {appdir}   "
             f"{project.username} {project.username}\n"
             "# vim: syntax=apache ts=4 sw=4 sts=4 sr noet\n"
         )
@@ -73,8 +75,12 @@ def _render_site_body(project: DeployProject, *, fragment_content: str | None = 
             macro = f"ProxyHttpVHost {project.hostname} {project.upstream_address}"
         return f"\nUse {macro}\n# vim: syntax=apache ts=4 sw=4 sts=4 sr noet\n"
     if isinstance(project, GoSiteProject):
+        # ProxyVHost refuses hidden addresses if this name is defined. It is the macro of
+        # proxy sites too, whose backends get every address. A macro of its own would stop
+        # Apache for all sites until `bootstrap-apache` has written it.
+        dotfiles = "" if project.allow_dotfiles else f"Define refuse-dotfiles-{project.hostname}\n"
         return (
-            f"\nUse ProxyVHost {project.hostname} {project.upstream_port}\n"
+            f"\n{dotfiles}Use ProxyVHost {project.hostname} {project.upstream_port}\n"
             "# vim: syntax=apache ts=4 sw=4 sts=4 sr noet\n"
         )
     if isinstance(project, CustomProject):
