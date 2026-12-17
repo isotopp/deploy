@@ -123,3 +123,38 @@ deploy --configtest /root/testconfig restart snackbag
 apachectl configtest
 ```
 
+## Linux Test Group
+
+Some tests need root, GNU tools, Apache or systemd. They carry the `linux` marker
+and run in a Fedora container, so they work from a Mac or a Linux workstation
+with Podman. On a Mac, start the Podman virtual machine first with
+`podman machine start`.
+
+One command builds the image and runs the group:
+
+```sh
+tests/linux/run.sh
+```
+
+Arguments go to `pytest`, for example `tests/linux/run.sh -k smoke -x`. The first
+build downloads packages and needs a network connection. The container itself has
+no network, sees the source read-only and is removed after the run.
+
+These tests create users and change `/etc`, so they run only where the test image
+has left its marker file. Anywhere else, even as root, they are skipped.
+Plain `uv run pytest` lists them with the reason:
+
+```text
+SKIPPED [2] tests/linux/test_smoke.py:9: needs the Linux test container: run tests/linux/run.sh
+```
+
+Put new tests in `tests/linux`; they get the marker automatically. These fixtures
+from `tests/linux/conftest.py` are available:
+
+- `deploy_cli("create", "static", ...)` runs the real command line as root and
+  returns the completed process. Users, homes, Apache and systemd configuration
+  are put back after each test.
+- `systemctl.calls()` lists the calls `deploy` made to a stub `systemctl`, which
+  always succeeds. The container runs no systemd.
+- `source_repository({"index.html": "hello"})` creates a Git repository under
+  `/srv`. Use its `path`, `commit({...})` and `git(...)` to change it.
