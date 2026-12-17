@@ -63,10 +63,18 @@ def ensure_fresh_source_backed_target(project: DeployProject, options: CommonOpt
     except KeyError:
         pass
     else:
-        raise CreatePreflightError(f"user already exists: {project.username}")
+        raise CreatePreflightError(
+            f"user already exists: {project.username}. Choose another name with --username. To use "
+            "a site that is already there, see 'deploy adopt --help'. If a failed create left "
+            "this user behind, the section 'After A Failed Command' in "
+            "docs/02-testing-and-safe-generation.md says how to clean up."
+        )
 
     if home_path.exists():
-        raise CreatePreflightError(f"home already exists: {home_path}")
+        raise CreatePreflightError(
+            f"home already exists: {home_path}. Choose another directory with --home, or move "
+            "this one away if nobody needs it."
+        )
     if checkout_path.exists():
         raise CreatePreflightError(f"checkout already exists: {checkout_path}")
 
@@ -440,7 +448,14 @@ def ensure_update_safe(project: DeployProject, options: CommonOptions) -> None:
 
 def _require_checkout_of_site_user(working_tree: Path, username: str) -> None:
     uid = working_tree.stat().st_uid
-    if uid == pwd.getpwnam(username).pw_uid:
+    try:
+        expected = pwd.getpwnam(username).pw_uid
+    except KeyError as exc:
+        raise UpdatePreflightError(
+            f"the user {username}, who updates {working_tree}, does not exist. Create the account "
+            "again, or delete the project if it is no longer used."
+        ) from exc
+    if uid == expected:
         return
     try:
         owner = pwd.getpwuid(uid).pw_name
@@ -453,13 +468,17 @@ def _require_checkout_of_site_user(working_tree: Path, username: str) -> None:
 
 
 def _existing_safe_directories() -> set[str]:
-    completed = subprocess.run(
-        [*GLOBAL_GIT_CONFIG, "--null", "--get-all", "safe.directory"],
-        check=False,
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    if completed.returncode not in {0, 1}:
+    try:
+        completed = subprocess.run(
+            [*GLOBAL_GIT_CONFIG, "--null", "--get-all", "safe.directory"],
+            check=False,
+            stdout=subprocess.PIPE,
+            encoding="utf-8",
+            errors="surrogateescape",
+        )
+    except OSError:  # Without Git, a project can still be deleted.
+        completed = None
+    if completed is None or completed.returncode not in {0, 1}:
         print(
             "warning: cannot read Git's global configuration; "
             "old safe.directory entries may remain",

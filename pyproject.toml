@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.scripts]
-deploy = "deploy.cli:main"
+deploy = "deploy.cli:run"
 
 [dependency-groups]
 dev = [

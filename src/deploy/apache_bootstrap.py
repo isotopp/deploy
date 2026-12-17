@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from dataclasses import dataclass
@@ -8,8 +9,8 @@ from pathlib import Path
 import httpx
 
 from .apache import render_ssldomain_config, site_hostnames_from_dir
-from .errors import ProjectValidationError, SettingsError
-from .fs import FileSystem
+from .errors import AddressLookupError, ProjectValidationError, SettingsError
+from .fs import FileSystem, read_text
 from .runner import CommandRunner
 from .runtime import ExecutionContext, RunMode
 from .settings import DeploySettings, load_stored_settings
@@ -451,10 +452,21 @@ MACROS_CONF_TEMPLATE = (
 )
 
 
+ADDRESS_SERVICE = "https://api.ipify.org"
+
+
 def fetch_external_ip() -> str:
-    response = httpx.get("https://api.ipify.org", timeout=5.0)
-    response.raise_for_status()
-    return response.text.strip()
+    try:
+        response = httpx.get(ADDRESS_SERVICE, timeout=5.0)
+        response.raise_for_status()
+        return str(ipaddress.ip_address(response.text.strip()))
+    # The last three come from unusable proxy or certificate settings, or from another answer.
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, ImportError, OSError) as exc:
+        raise AddressLookupError(
+            "could not find out the external IP address of this server, because asking "
+            f"{ADDRESS_SERVICE} failed: {exc}. Check that the server can reach the network, "
+            "then try again. Nothing was changed."
+        ) from exc
 
 
 def ensure_include(text: str, include_line: str) -> str:
@@ -481,7 +493,14 @@ def update_status_ip_restrictions(text: str, external_ip: str, additional_ips: l
             rf'(<Location\s+"{re.escape(location)}">.*?^[ \t]*)'
             r'Require ip [^\n]*'
         )
-        text = re.sub(pattern, rf"\1{replacement}", text, count=1, flags=re.DOTALL | re.MULTILINE)
+        text = re.sub(
+            pattern,
+            # A function, because the addresses come from the command line and may contain "\".
+            lambda match: match[1] + replacement,
+            text,
+            count=1,
+            flags=re.DOTALL | re.MULTILINE,
+        )
     return text
 
 
@@ -574,7 +593,7 @@ def bootstrap_added_files(
                 render_ssldomain_config(existing_hostnames, fqdn=paths.machine_fqdn),
             ),
         }
-        httpd_text = paths.httpd_conf.read_text(encoding="utf-8")
+        httpd_text = read_text(paths.httpd_conf)
         written["httpd_conf"] = fs.write_text(
             paths.httpd_conf,
             ensure_include(httpd_text, paths.apache_sites_include),
@@ -590,7 +609,7 @@ def bootstrap_ip_only(
 ) -> dict[str, Path]:
     reporter = fs.context.reporter
     with reporter.step("update status ip restrictions") if reporter else _noop_context():
-        httpd_text = settings.paths.httpd_conf.read_text(encoding="utf-8")
+        httpd_text = read_text(settings.paths.httpd_conf)
         updated = update_status_ip_restrictions(httpd_text, external_ip, additional_ips)
         return {"httpd_conf": fs.write_text(settings.paths.httpd_conf, updated)}
 
