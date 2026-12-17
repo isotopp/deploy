@@ -59,22 +59,22 @@ def ensure_adoptable_source_backed_target(project: DeployProject, options: Commo
     except KeyError as exc:
         raise AdoptPreflightError(
             f"user does not exist: {project.username}. Create or verify the account manually, "
-            f"then rerun adopt after checking {home_path} and {checkout_path}."
+            f"then try again after checking {home_path} and {checkout_path}."
         ) from exc
 
     if user_record.pw_dir != str(home_path):
         raise AdoptPreflightError(
             f"user {project.username} has home {user_record.pw_dir}, not {home_path}. "
-            "Adjust the project metadata or fix the account manually before adopting."
+            "Adjust the project metadata or fix the account manually first."
         )
     if not home_path.exists():
         raise AdoptPreflightError(
-            f"home does not exist: {home_path}. Create or restore it manually before adopting."
+            f"home does not exist: {home_path}. Create or restore it manually first."
         )
     if not checkout_path.exists():
         raise AdoptPreflightError(
             f"checkout does not exist: {checkout_path}. Clone or move the existing tree there "
-            "manually before adopting."
+            "manually first."
         )
 
 

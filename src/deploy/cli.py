@@ -20,7 +20,8 @@ from .command_handlers import (
     restart_project,
     update_project,
 )
-from .errors import ImportPreflightError, ProjectNotFoundError
+from .errors import ImportPreflightError, ProjectNotFoundError, ProjectValidationError
+from .import_checks import check_imported_project, confirm_fragment, read_fragment
 from .models import (
     CustomProject,
     DeployProject,
@@ -91,6 +92,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="import ./<project> and optional ./<project>.conf, then restart httpd",
     )
     import_parser.add_argument("name", help="project name")
+    import_parser.add_argument(
+        "--accept-fragment",
+        action="store_true",
+        help="import ./<project>.conf without asking; it can do anything on this server",
+    )
 
     subparsers.add_parser("version", help="print the deploy package version")
 
@@ -446,9 +452,16 @@ def export_project(
     with reporter.step("write export files") if reporter else _noop_context():
         export_path.write_text(dump_json(project.to_record()) + "\n", encoding="utf-8")
         wrote_fragment = False
-        if fragment_content is not None:
+        # Import refuses a fragment beside a type that does not use one.
+        if fragment_content is not None and isinstance(project, CustomProject):
             Path(f"{export_path}.conf").write_text(fragment_content, encoding="utf-8")
             wrote_fragment = True
+    if fragment_content is not None and not wrote_fragment:
+        print(
+            f"warning: {store.fragment_path(name)} was not exported, "
+            f"because a {project.project_type} project does not use a fragment",
+            file=sys.stderr,
+        )
     if json_output:
         print(
             dump_json(
@@ -471,6 +484,7 @@ def import_project(
     name: str,
     *,
     options: CommonOptions,
+    accept_fragment: bool = False,
     reporter: VerboseReporter | None = None,
 ) -> int:
     import_path = project_path(Path(), name)
@@ -495,6 +509,13 @@ def import_project(
             existing_project = store.load(name)
         except ProjectNotFoundError:
             existing_project = None
+        except ProjectValidationError as exc:
+            raise ImportPreflightError(
+                f"the stored record {project_path(store.project_dir, name)} is invalid, not the "
+                f"file you are importing: {exc}. Correct the stored record, or remove it with "
+                f"'deploy delete {name}', which leaves its account and files in place. "
+                "Then import again."
+            ) from exc
         if (
             existing_project is not None
             and existing_project.project_type != imported_project.project_type
@@ -503,15 +524,20 @@ def import_project(
                 "project type changes are not allowed: "
                 f"{existing_project.project_type} -> {imported_project.project_type}"
             )
-        fragment_content = (
-            import_fragment_path.read_text(encoding="utf-8")
-            if import_fragment_path.exists()
-            else None
+        imported_project, import_warnings = check_imported_project(
+            imported_project, existing_project, options
         )
-        if isinstance(imported_project, CustomProject) and fragment_content is None:
-            raise ImportPreflightError(
-                f"custom project import requires fragment file {import_fragment_path}"
-            )
+        fragment_content = read_fragment(import_fragment_path, imported_project)
+    if fragment_content is not None:
+        with reporter.step("confirm fragment") if reporter else _noop_context():
+            if not confirm_fragment(
+                import_fragment_path,
+                fragment_content,
+                accepted=accept_fragment,
+                json_output=options.json_output,
+            ):
+                return 1
+    # Everything above only reads. Everything below writes or runs commands.
     import_store = ProjectStore(options.project_dir, context=options.execution)
     with reporter.step("store imported fragment") if reporter else _noop_context():
         fragment_file: Path | None = None
@@ -525,12 +551,10 @@ def import_project(
             options=options,
             store=import_store,
         )
+        warnings = [*import_warnings, *warnings]
     with reporter.step("restart httpd") if reporter else _noop_context():
         restart_httpd(options)
-    site_config = render_site_config(
-        imported_project,
-        fragment_content=import_store.load_fragment(name),
-    )
+    site_config = render_site_config(imported_project, fragment_content=fragment_content)
     if options.json_output:
         print(
             dump_json(
@@ -610,6 +634,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             store,
             args.name,
             options=options,
+            accept_fragment=args.accept_fragment,
             reporter=options.execution.reporter,
         )
         if options.execution.reporter is not None:
