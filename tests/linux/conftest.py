@@ -139,11 +139,13 @@ class SourceRepository:
     path: Path
 
     def git(self, *args: str) -> str:
-        identity = ("-c", "user.name=Operator", "-c", "user.email=operator@example.invalid")
-        # Otherwise Git may still clean up in the background while a test looks at the files.
-        foreground = ("-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false")
+        identity = (
+            "-c", "user.name=Operator", "-c", "user.email=operator@example.invalid",
+            # It runs in the background and would change files while a test compares them.
+            "-c", "maintenance.auto=false", "-c", "gc.auto=0",
+        )  # fmt: skip
         return subprocess.run(
-            ["git", *identity, *foreground, *args],
+            ["git", *identity, *args],
             cwd=self.path,
             capture_output=True,
             text=True,

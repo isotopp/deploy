@@ -62,6 +62,8 @@ class ExecutionContext:
     mode: RunMode
     configtest_prefix: Path | None = None
     reporter: VerboseReporter | None = None
+    # Standard output is for one JSON document, so programs must not write to it.
+    json_output: bool = False
 
     def stage_path(self, path: Path) -> Path:
         if self.mode is not RunMode.CONFIGTEST:

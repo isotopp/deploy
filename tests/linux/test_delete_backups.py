@@ -24,11 +24,11 @@ FORCE = [(), ("--force",)]
 
 @pytest.fixture(autouse=True)
 def python_patch(monkeypatch, tmp_path):
-    """Skip the pause between two Apache restarts, and let a test add its own lines."""
+    """Let a test add lines that run before `deploy`."""
     directory = tmp_path / "site"
     directory.mkdir()
     file = directory / "sitecustomize.py"
-    file.write_text("import time\ntime.sleep = lambda seconds: None\n")
+    file.touch()
     monkeypatch.setenv("PYTHONPATH", str(directory))
 
     def add(text: str) -> None:
@@ -43,8 +43,10 @@ def succeed(result: subprocess.CompletedProcess[str]) -> str:
 
 
 def last_error(result: subprocess.CompletedProcess[str]) -> str:
+    """Return the message with the lines that explain it."""
     assert result.returncode != 0
-    return result.stderr.splitlines()[-1]
+    _, found, text = result.stderr.rpartition("\nerror: ")
+    return text if found else result.stderr
 
 
 def run(*argv: str | Path) -> str:
@@ -343,7 +345,8 @@ def test_a_running_process_keeps_the_account(deploy_cli, blog, python_patch, for
 
 def test_delete_waits_for_a_process_that_is_about_to_end(deploy_cli, blog, python_patch) -> None:
     """The user manager of systemd outlives `sudo` by about ten seconds."""
-    process = subprocess.Popen(["sudo", "-u", "blog", "sleep", "4"], cwd="/")
+    # Longer than the pause between the two Apache restarts.
+    process = subprocess.Popen(["sudo", "-u", "blog", "sleep", "12"], cwd="/")
     succeed(deploy_cli("delete", "blog"))
     assert process.wait() == 0
     assert not account_exists()

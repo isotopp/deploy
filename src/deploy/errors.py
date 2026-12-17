@@ -1,8 +1,18 @@
+import re
+
 from .credentials import hide_credentials
 
 
 class DeployError(Exception):
     """Base deploy error. Its message never shows a password or token in an address."""
+
+    # Scripts rely on this name, which --json prints. It follows the name of the class.
+    error_type = "deploy"
+
+    def __init_subclass__(cls) -> None:
+        super().__init_subclass__()
+        words = re.findall("[A-Z][a-z]*", cls.__name__.removesuffix("Error"))
+        cls.error_type = "_".join(words).lower()
 
     def __init__(self, message: str = "") -> None:
         super().__init__(hide_credentials(message))
@@ -24,12 +34,28 @@ class CommandExecutionError(DeployError):
     """Raised when a subprocess command fails."""
 
 
+class MissingProgramError(CommandExecutionError):
+    """Raised when a program is not installed or not found."""
+
+
 class OutputLimitError(CommandExecutionError):
     """Raised when a subprocess wrote too much or took too long."""
 
 
 class SiteFileError(DeployError):
     """Raised when a file in a site's checkout cannot be used."""
+
+
+class FileContentError(DeployError):
+    """Raised when a file does not contain what it should."""
+
+
+class RootRequiredError(DeployError):
+    """Raised when a command would fail halfway without the rights of root."""
+
+
+class AddressLookupError(DeployError):
+    """Raised when the external address of this server cannot be found out."""
 
 
 class ExportError(DeployError):

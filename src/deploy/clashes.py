@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .apache import render_site_config
 from .command_common import CommonOptions, source_backed_home
-from .errors import ProjectNotFoundError, ProjectValidationError, SiteClashError
+from .errors import DeployError, ProjectNotFoundError, ProjectValidationError, SiteClashError
 from .fs import FileSystem
 from .models import DeployProject
 from .project_store import ProjectStore
@@ -297,7 +297,7 @@ def _is_this_server(host: str | None, options: CommonOptions) -> bool:
 def _load_fragment(store: ProjectStore, name: str) -> str | None:
     try:
         return store.load_fragment(name)
-    except (OSError, UnicodeDecodeError, ProjectValidationError):
+    except (OSError, DeployError):
         return None
 
 

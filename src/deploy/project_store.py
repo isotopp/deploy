@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from .credentials import has_credentials, hide_credentials
 from .errors import ProjectNotFoundError, ProjectValidationError
+from .fs import naming, read_text
 from .models import (
     DeployProject,
     GoSiteProject,
@@ -61,26 +64,36 @@ class ProjectStore:
         return sorted(path.name for path in target_dir.iterdir() if self._is_project_file(path))
 
     def load(self, name: str) -> DeployProject:
-        record = self.load_record(name)
-        return project_from_record(record, name=name)
+        path, record = self._read_record(name)
+        with _naming_record(path):
+            return project_from_record(record, name=name)
 
     def load_record(self, name: str) -> dict[str, object]:
+        return self._read_record(name)[1]
+
+    def _read_record(self, name: str) -> tuple[Path, dict[str, object]]:
         path = project_path(self._target_dir(), name)
-        if (
-            self.context is not None
-            and self.context.mode is RunMode.CONFIGTEST
-            and not path.exists()
-        ):
-            path = project_path(self.project_dir, name)
-        if not path.exists():
-            raise ProjectNotFoundError(f"project {name} does not exist")
         try:
-            record = json.loads(path.read_text(encoding="utf-8"))
-        except (ValueError, RecursionError) as exc:
-            raise ProjectValidationError(f"project {name} is not valid JSON: {exc}") from exc
-        if not isinstance(record, dict):
-            raise ProjectValidationError(f"project {name} is not a JSON object")
-        return record
+            try:
+                content = path.read_bytes()
+            except FileNotFoundError:
+                if path.parent == self.project_dir:
+                    raise
+                # A preview falls back to the record of the server.
+                path = project_path(self.project_dir, name)
+                content = path.read_bytes()
+        except FileNotFoundError as exc:
+            raise ProjectNotFoundError(
+                f"project {name} does not exist. 'deploy show projects' lists those that do."
+            ) from exc
+        with _naming_record(path):
+            try:
+                record = json.loads(content.decode("utf-8"))
+            except (ValueError, RecursionError) as exc:
+                raise ProjectValidationError(f"project {name} is not valid JSON: {exc}") from exc
+            if not isinstance(record, dict):
+                raise ProjectValidationError(f"project {name} is not a JSON object")
+        return path, record
 
     def load_with_warning(self, name: str) -> DeployProject:
         """Load the project that a command is about, and warn about a credential in it."""
@@ -151,7 +164,7 @@ class ProjectStore:
             if "source" in record:
                 record["source"] = hide_credentials(record["source"])
         target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("w", encoding="utf-8") as handle:
+        with naming(target), target.open("w", encoding="utf-8") as handle:
             json.dump(record, handle, indent=2, sort_keys=True)
             handle.write("\n")
         return target
@@ -173,14 +186,15 @@ class ProjectStore:
             path = fragment_path(self.project_dir, name)
         if not path.exists():
             return None
-        return path.read_text(encoding="utf-8")
+        return read_text(path)
 
     def save_fragment(self, name: str, content: str) -> Path:
         target = self.fragment_path(name)
         if self.context is not None and self.context.mode is RunMode.DRY_RUN:
             return target
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        with naming(target):
+            target.write_text(content, encoding="utf-8")
         return target
 
     def delete_fragment(self, name: str) -> Path:
@@ -189,6 +203,16 @@ class ProjectStore:
             return target
         target.unlink(missing_ok=True)
         return target
+
+
+@contextmanager
+def _naming_record(path: Path) -> Generator[None]:
+    """Say which file to correct, where the whole error is shown."""
+    try:
+        yield
+    except ProjectValidationError as exc:
+        exc.add_note(f"The mistake is in the file {path}. Correct it there.")
+        raise
 
 
 def _source_has_credentials(project: DeployProject) -> bool:

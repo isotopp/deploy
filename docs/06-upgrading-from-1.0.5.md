@@ -114,6 +114,35 @@ apachectl configtest
 systemctl restart httpd
 ```
 
+### Status Page
+
+If you ever used `deploy bootstrap-apache --all`, every site shows Apache's status page at
+`/server-status`, and the whole configuration at `/server-info`, to some computers: to this
+server, its external IP address, all addresses that start with `192.168.`, and those that you
+added. From version 2.0.0 on, the steps above close both pages. Only the server itself can
+still see the status page:
+
+```sh
+curl -k https://localhost/server-status
+```
+
+The old lines stay in `httpd.conf`, and a warning says so. They can no longer show a page, but
+they still refuse visitors if an application has its own address `/server-status` or
+`/server-info`. This removes them:
+
+```sh
+deploy bootstrap-apache --additional-ip 127.0.0.1
+apachectl configtest
+systemctl restart httpd
+```
+
+If other computers need the page, name their addresses instead of `127.0.0.1`, for example
+`192.168.0.0/16` for the addresses that were allowed before. They have to use the IP address of
+the server, not a name. [Status Page](01-installation-and-bootstrap.md#status-page) explains it.
+
+If `deploy` does not recognize the lines because you have edited them, it changes nothing and
+says what to write.
+
 ### Go Sites
 
 From version 2.0.0 on, Apache refuses addresses such as `/.env` for `wsgi` and `go` sites
@@ -575,6 +604,8 @@ for a private key, `chmod 700` for the home of a person.
   download site, [turn them on](04-site-types.md#directory-listings), after step 2.
 - **Hidden files in hand-written sites answer 403**, from version 2.0.0 on. So do addresses
   such as `/.env` in `wsgi` and `go` sites. See [step 2](#go-sites).
+- **The status page of Apache** is for the server itself, from version 2.0.0 on. Sites no
+  longer show it, and `/server-info` is gone. See [step 2](#status-page).
 - **Symbolic links to files of another user answer 403**, for example to a shared
   directory for pictures. Copy the files into the site.
 - **WSGI applications** see `/var/www/<hostname>` as `DOCUMENT_ROOT`, not the checkout.
@@ -613,6 +644,17 @@ for a private key, `chmod 700` for the home of a person.
 - **Passwords and tokens in source addresses**, from version 2.0.0: `create`, `adopt`,
   `import` and `export` refuse them with exit status 1. The output of `--json` has `<hidden>`
   in their place, so a script cannot copy `source` from it.
+- **Errors**, from version 2.0.0: they are one line that starts with `error:` on standard error,
+  without a Python traceback. The exit status is still 1, and 2 for wrong arguments. Ctrl-C now
+  gives 130. With `--json`, standard output has a JSON document with `error` and `mode`, so
+  check the exit status or look for `error` before you read other fields.
+  [Errors For Scripts](02-testing-and-safe-generation.md#errors-for-scripts) lists the types.
+- **`--json` prints only JSON to standard output**, from version 2.0.0. The output of `git`,
+  `uv`, `systemctl` and other programs goes to standard error. Before, it came first on
+  standard output.
+- **Root**, from version 2.0.0: commands that change the server stop at once with exit status 1
+  if you are not root. See
+  [Commands That Need Root](02-testing-and-safe-generation.md#commands-that-need-root).
 - **`bootstrap-apache` needs `--admin-email` once**, from version 2.0.0 on. Without a stored
   address it stops with exit status 1 and changes nothing. It never asks a question. A run
   with `--configtest` stores the address below its prefix only. So a script that only uses
@@ -626,6 +668,15 @@ for a private key, `chmod 700` for the home of a person.
   Or run `deploy bootstrap-apache --admin-email` once on the server itself. Plain
   `bootstrap-apache` writes no new file below `/etc/httpd`. It still leaves `httpd.conf`
   alone if that includes `conf.sites.d/*.conf`.
+- **The status page**, from version 2.0.0: `--ip` and `--additional-ip` no longer allow
+  `192.168.0.0/16` by themselves, and they replace one line, `Define server-status-addresses`,
+  in `httpd.conf`. Monitoring must use the IP address of the server, as in
+  `https://192.0.2.1/server-status?auto`. If your script does not install `httpd.conf`, the page
+  is closed to other computers as soon as `macros.conf` is installed.
+- **Options of `bootstrap-apache`**, from version 2.0.0: `--all` adds the external IP address
+  only together with `--ip`. `--additional-ip` without `--ip` now takes effect. Addresses
+  that are not valid, and very large networks, stop the command with exit status 1. So does an
+  `httpd.conf` without the lines that `deploy` wrote, where `--ip` used to do nothing.
 - **`export` into the same directory again**, from version 2.0.0: it stops with exit status 1
   if a file exists. Add `--overwrite` to replace the files, as before. It does not replace
   symbolic links. If your script wants a link, export elsewhere and copy the files.

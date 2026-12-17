@@ -505,7 +505,14 @@ def ensure_update_safe(project: DeployProject, options: CommonOptions) -> None:
 
 def _require_checkout_of_site_user(working_tree: Path, username: str) -> None:
     uid = working_tree.stat().st_uid
-    if uid == pwd.getpwnam(username).pw_uid:
+    try:
+        expected = pwd.getpwnam(username).pw_uid
+    except KeyError as exc:
+        raise UpdatePreflightError(
+            f"the user {username}, who updates {working_tree}, does not exist. Create the account "
+            "again, or delete the project if it is no longer used."
+        ) from exc
+    if uid == expected:
         return
     try:
         owner = pwd.getpwuid(uid).pw_name
@@ -518,13 +525,17 @@ def _require_checkout_of_site_user(working_tree: Path, username: str) -> None:
 
 
 def _existing_safe_directories() -> set[str]:
-    completed = subprocess.run(
-        [*GLOBAL_GIT_CONFIG, "--null", "--get-all", "safe.directory"],
-        check=False,
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    if completed.returncode not in {0, 1}:
+    try:
+        completed = subprocess.run(
+            [*GLOBAL_GIT_CONFIG, "--null", "--get-all", "safe.directory"],
+            check=False,
+            stdout=subprocess.PIPE,
+            encoding="utf-8",
+            errors="surrogateescape",
+        )
+    except OSError:  # Without Git, a project can still be deleted.
+        completed = None
+    if completed is None or completed.returncode not in {0, 1}:
         print(
             "warning: cannot read Git's global configuration; "
             "old safe.directory entries may remain",

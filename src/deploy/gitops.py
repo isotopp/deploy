@@ -6,6 +6,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from .errors import SourceRepositoryError
 from .models import DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
 from .systemd import go_site_service_unit_name
 
@@ -26,10 +27,15 @@ class UpdatePlan:
 
 
 def _resolved_source_path(source: str) -> Path:
-    path = Path(source).expanduser()
-    if path.is_absolute():
-        return path
-    return path.resolve()
+    try:
+        path = Path(source).expanduser()
+        return path if path.is_absolute() else path.resolve()
+    except RuntimeError as exc:
+        # A name after "~" that is no user here, or links that lead in a circle.
+        raise SourceRepositoryError(
+            f"cannot find the source {source!r}. A name after '~' must be a user of this server, "
+            "and links must not lead in a circle. Write its full path, which starts with '/'."
+        ) from exc
 
 
 def local_git_source(project: StaticSiteProject | WsgiSiteProject | GoSiteProject) -> Path:

@@ -23,9 +23,8 @@ from .errors import (
     CommandExecutionError,
     ProjectNotFoundError,
     ProjectValidationError,
-    SettingsError,
 )
-from .fs import FileSystem
+from .fs import FileSystem, read_text
 from .gitops import build_update_plan, local_git_source
 from .models import CustomProject, DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
 from .output import dump_json
@@ -208,7 +207,7 @@ def create_project(project: DeployProject, options: CommonOptions) -> int:
         project = prepare_project_for_create(project)
         fragment: str | None = None
         if isinstance(project, CustomProject) and options.config_file is not None:
-            fragment = options.config_file.read_text(encoding="utf-8")
+            fragment = read_text(options.config_file)
     with reporter.step("preflight create") if reporter else _noop_context():
         clash_warnings = check_new_site(project, options, "create", fragment=fragment)
         if isinstance(project, GoSiteProject):
@@ -639,13 +638,18 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
             backup_archive = removal.archive
         except (BackupError, CommandExecutionError) as exc:
             if not force:
-                problem = "; ".join([str(exc), *service_warnings])
-                raise BackupError(
-                    f"{problem}. The account {removal.username}, its home directory and the "
-                    f"project record were kept, but the site is offline. Solve the problem, then "
-                    f"run 'deploy delete {name}' again, or 'deploy restart {name}' to bring the "
-                    "site back."
-                ) from exc
+                failure = BackupError(str(exc))
+                for note in getattr(exc, "__notes__", ()):
+                    failure.add_note(note)
+                for warning in service_warnings:
+                    failure.add_note(f"warning: {warning}")
+                failure.add_note(
+                    f"The account {removal.username}, its home directory and the project record "
+                    "were kept, but the site is offline. Solve the problem, then run "
+                    f"'deploy delete {name}' again, or 'deploy restart {name}' to bring the site "
+                    "back."
+                )
+                raise failure from exc
             removal_warnings = [_kept_account_warning(project, exc)]
             removal = None
     warnings.extend(removal_warnings)
@@ -665,11 +669,13 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
             except CommandExecutionError as exc:
                 if not force:
                     # A service that is still running can be the cause.
-                    problem = "; ".join([str(exc), *service_warnings])
-                    raise CommandExecutionError(
-                        f"{problem}. The project record was kept. Solve the problem, then run "
+                    for warning in service_warnings:
+                        exc.add_note(f"warning: {warning}")
+                    exc.add_note(
+                        "The project record was kept. Solve the problem, then run "
                         f"'deploy delete {name}' again, which makes another backup."
-                    ) from exc
+                    )
+                    raise
                 warnings.append(f"{exc}. To finish, run: userdel -r {removal.username}")
     with reporter.step("delete project metadata") if reporter else _noop_context():
         deleted_project_file = store.delete(name)
@@ -792,6 +798,23 @@ def update_project(name: str, options: CommonOptions) -> int:
     return 0
 
 
+def _warn_about_unreadable_logs(paths: list[Path], options: CommonOptions) -> None:
+    """Explain why `logs` stays silent. Somebody may still be allowed to read one of them."""
+    if options.execution.mode is not RunMode.LIVE:
+        return
+    for path in paths:
+        try:
+            path.open("rb").close()
+        except PermissionError:
+            print(
+                f"warning: you are not allowed to read {path}, so its lines do not appear here. "
+                "Become root to see them, for example with 'sudo -i'.",
+                file=sys.stderr,
+            )
+        except OSError:
+            pass  # tail says so.
+
+
 def logs_project(name: str, options: CommonOptions) -> int:
     reporter = options.execution.reporter
     store = ProjectStore(options.project_dir, context=options.execution)
@@ -800,6 +823,7 @@ def logs_project(name: str, options: CommonOptions) -> int:
     with reporter.step("resolve log paths") if reporter else _noop_context():
         error_log = DeploySettings().paths.apache_log_dir / f"error-{project.hostname}.log"
         access_log = DeploySettings().paths.apache_log_dir / f"access-{project.hostname}.log"
+    _warn_about_unreadable_logs([error_log, access_log], options)
     runner = CommandRunner(options.execution)
     with reporter.step("open logs") if reporter else _noop_context():
         commands = [["tail", "-F", str(error_log), str(access_log)]]
@@ -858,22 +882,19 @@ def bootstrap_apache(
     mode_ip_only: bool,
     options: CommonOptions,
     *,
+    look_up_ip: bool,
     additional_ips: list[str],
     admin_email: str | None,
 ) -> int:
-    try:
-        result = run_bootstrap(
-            settings=DeploySettings(),
-            context=options.execution,
-            mode_all=mode_all,
-            mode_ip_only=mode_ip_only,
-            admin_email=admin_email,
-            additional_ips=additional_ips,
-        )
-    except (ProjectValidationError, SettingsError) as exc:
-        # Everybody who upgrades meets this error, so it must not look like a crash.
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
+    result = run_bootstrap(
+        settings=DeploySettings(),
+        context=options.execution,
+        mode_all=mode_all,
+        mode_ip_only=mode_ip_only,
+        admin_email=admin_email,
+        look_up_ip=look_up_ip,
+        additional_ips=additional_ips,
+    )
     # A question here could block a script forever, so this only informs.
     if result.first_run:
         print(CERTIFICATE_TERMS, file=sys.stderr)
@@ -887,7 +908,7 @@ def bootstrap_apache(
                     "mode": options.execution.mode.value,
                     "all": mode_all,
                     "ip_only": mode_ip_only,
-                    "additional_ips": additional_ips,
+                    "additional_ips": result.additional_ips,
                     "written": result.written,
                     "external_ip": result.external_ip,
                     "admin_email": result.admin_email,
@@ -902,8 +923,8 @@ def bootstrap_apache(
     print(f"bootstrap_all: {mode_all}")
     print(f"bootstrap_ip_only: {mode_ip_only}")
     print(f"admin_email: {result.admin_email}")
-    if additional_ips:
-        print(f"additional_ips: {', '.join(additional_ips)}")
+    if result.additional_ips:
+        print(f"additional_ips: {', '.join(result.additional_ips)}")
     if result.external_ip is not None:
         print(f"external_ip: {result.external_ip}")
     for label, path in result.written.items():

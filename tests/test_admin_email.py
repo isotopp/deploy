@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from deploy.cli import main
+from deploy.errors import DeployError
 from deploy.settings import DeployPaths, DeploySettings
 
 # Nobody can register a name below .arpa, so these addresses reach no one.
@@ -69,7 +70,10 @@ def host(tmp_path, monkeypatch) -> Host:
     )
     paths.httpd_conf.parent.mkdir(parents=True)
     paths.httpd_conf.write_text(
-        "ServerAdmin root@localhost\nIncludeOptional conf.sites.d/*.conf\n", encoding="utf-8"
+        "ServerAdmin root@localhost\n"
+        'Define server-status-addresses "127.0.0.1 ::1"\n'
+        "IncludeOptional conf.sites.d/*.conf\n",
+        encoding="utf-8",
     )
     monkeypatch.setattr(
         "deploy.command_handlers.DeploySettings", lambda: DeploySettings(paths=paths)
@@ -78,12 +82,18 @@ def host(tmp_path, monkeypatch) -> Host:
     return Host(root, paths)
 
 
-def test_the_first_run_needs_an_address(host, capsys) -> None:
+def refusal(*arguments: str) -> str:
+    """Return the message of a run that is refused."""
+    with pytest.raises(DeployError) as caught:
+        main(["bootstrap-apache", *arguments])
+    return str(caught.value)
+
+
+def test_the_first_run_needs_an_address(host) -> None:
     before = host.files()
 
-    assert main(["bootstrap-apache"]) == 1
+    message = refusal()
 
-    message = capsys.readouterr().err
     assert "deploy bootstrap-apache --admin-email" in message
     assert host.files() == before
 
@@ -205,17 +215,15 @@ def test_the_ip_mode_says_that_it_does_not_apply_a_new_address(host, capsys) -> 
         "you@mail.example.org", "you@site.invalid", "you@server.local", "you@server.test",
     ],
 )  # fmt: skip
-def test_unusable_addresses_are_refused(host, capsys, address) -> None:
+def test_unusable_addresses_are_refused(host, address) -> None:
     before = host.files()
 
-    assert main(["bootstrap-apache", f"--admin-email={address}"]) == 1
-    assert "--admin-email" in capsys.readouterr().err
+    assert "--admin-email" in refusal(f"--admin-email={address}")
     assert host.files() == before
 
     host.store({"admin_email": address})
     before = host.files()
-    assert main(["bootstrap-apache"]) == 1
-    message = capsys.readouterr().err
+    message = refusal()
     assert str(host.settings_file) in message and "--admin-email" in message
     assert host.files() == before
 
@@ -247,19 +255,17 @@ def test_other_settings_and_the_file_mode_are_kept(host) -> None:
 
 
 @pytest.mark.parametrize("content", ["{", "[]", '"text"', "\udcff"])
-def test_damaged_settings_are_reported_and_kept(host, capsys, content) -> None:
+def test_damaged_settings_are_reported_and_kept(host, content) -> None:
     host.settings_file.parent.mkdir(parents=True)
     host.settings_file.write_bytes(content.encode("utf-8", "surrogateescape"))
     before = host.files()
 
-    assert main(["bootstrap-apache", "--admin-email", OPERATOR]) == 1
-
-    assert str(host.settings_file) in capsys.readouterr().err
+    assert str(host.settings_file) in refusal("--admin-email", OPERATOR)
     assert host.files() == before
 
 
 @pytest.mark.parametrize("exists", [True, False])
-def test_a_symbolic_link_is_not_followed(host, tmp_path, capsys, exists) -> None:
+def test_a_symbolic_link_is_not_followed(host, tmp_path, exists) -> None:
     target = tmp_path / "target.json"
     if exists:
         target.write_text(json.dumps({"admin_email": OTHER}), encoding="utf-8")
@@ -267,8 +273,7 @@ def test_a_symbolic_link_is_not_followed(host, tmp_path, capsys, exists) -> None
     host.settings_file.symlink_to(target)
 
     for arguments in ([], ["--admin-email", OPERATOR]):
-        assert main(["bootstrap-apache", *arguments]) == 1
-        assert "symbolic link" in capsys.readouterr().err
+        assert "symbolic link" in refusal(*arguments)
 
     assert target.exists() == exists
     assert not host.paths.apache_macros_config.exists()

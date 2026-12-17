@@ -104,27 +104,57 @@ deploy bootstrap-apache
 It writes `macros.conf` and `ssldomain.conf`. From version 2.0.0 on, `macros.conf` also
 refuses hidden files, such as `.env`, on the whole server, [including sites that you wrote
 yourself](04-site-types.md#hidden-files-in-hand-written-sites).
-`httpd.conf` only changes if it does not include `conf.sites.d/*.conf` yet.
+`httpd.conf` only changes if it does not include `conf.sites.d/*.conf` yet, or if you use
+`--additional-ip`.
 
-### IP Refresh Only
+### Status Page
 
-`deploy bootstrap-apache --ip`
-
-This only refreshes the `/server-status` and `/server-info` ACL lines in `httpd.conf`.
-
-By default it discovers the external IP by HTTP request.
-
-Example:
+Apache's status page shows the addresses of your visitors and what they request. Look at it
+on the server itself:
 
 ```sh
-deploy bootstrap-apache --ip
+curl -k https://localhost/server-status
 ```
 
-You can add extra permitted IPs:
+`-k` is needed because the certificate is not for the name `localhost`. That is fine here,
+because the connection does not leave the server.
+
+Nobody sees the page under the name of a site. If a site or its application has its own
+`/server-status`, visitors get that. `/server-info`, which shows the whole configuration,
+is gone.
+
+Other computers cannot see the page, unless you add their addresses. The easiest way is to
+log in with SSH and run the command above. If a monitoring system needs the page, name its
+address, or a network:
 
 ```sh
-deploy bootstrap-apache --ip --additional-ip 62.166.154.246 --additional-ip 5.9.55.232
+deploy bootstrap-apache --additional-ip 192.0.2.7 --additional-ip 192.168.1.0/24
+apachectl configtest
+systemctl restart httpd
 ```
+
+Those computers must use the IP address of the server, as in
+`https://192.0.2.1/server-status`, not a name. The certificate is not for that address, so
+the program has to accept this.
+
+- **Each run replaces the list.** Name all addresses every time. This one removes all other
+  computers again: `deploy bootstrap-apache --additional-ip 127.0.0.1`
+- `--ip` also adds the external IP address of the server, which is the one your whole home
+  network has if the server is behind a router. `deploy` asks `api.ipify.org` for it. If that
+  fails, nothing is changed. Use `--additional-ip` without `--ip` then.
+- `--ip` without `--all` changes only the list in `httpd.conf`. `--additional-ip` alone also
+  does what the default mode does.
+- Plain `deploy bootstrap-apache` leaves the list alone.
+- `deploy` refuses very large networks: more than `/8` for IPv4 or `/16` for IPv6.
+- The list is the line `Define server-status-addresses` in `httpd.conf`. If you have changed
+  that part of the file, `deploy` may not recognize it. It then changes nothing and says
+  which line to write by hand.
+
+**The limit of "only this server":** every user and every program on the server can read the
+page, also a site that was broken into. If another web server or a tunnel on the same machine
+passes requests on to Apache, they come from this server too. `deploy` recognizes them by
+headers such as `X-Forwarded-For`. Make sure that your program sends such a header, and
+check that you cannot see `/server-status` from outside.
 
 ### Full Baseline Replacement
 
@@ -138,6 +168,8 @@ Behavior:
 - moves `/etc/httpd` to `/etc/httpd.bak`
 - recreates `/etc/httpd`
 - writes the managed baseline directly
+- allows the status page only on the server itself. Add `--ip` or `--additional-ip` to
+  [allow other computers](#status-page). Without `--ip`, it needs no outside service.
 
 Example:
 
@@ -162,12 +194,12 @@ systemctl restart httpd
 With `--configtest`, the address is stored below the prefix only. So the real run needs the
 option again.
 
-For an existing host where only the status ACL changed:
+For an existing host where only the [status page](#status-page) gets new addresses:
 
 ```sh
-deploy --configtest /root/httpd-ip bootstrap-apache --ip --additional-ip 5.9.55.232
+deploy --configtest /root/httpd-ip bootstrap-apache --additional-ip 192.0.2.7
 diff -u /etc/httpd/conf/httpd.conf /root/httpd-ip/etc/httpd/conf/httpd.conf
-deploy bootstrap-apache --ip --additional-ip 5.9.55.232
+deploy bootstrap-apache --additional-ip 192.0.2.7
 ```
 
 ## Upgrading A Running Server

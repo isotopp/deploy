@@ -37,15 +37,6 @@ def state() -> dict[Path, object]:
     return found
 
 
-@pytest.fixture(autouse=True)
-def no_pause(monkeypatch, tmp_path) -> None:
-    """Skip the pause between two Apache restarts in the new version."""
-    directory = tmp_path / "site"
-    directory.mkdir()
-    (directory / "sitecustomize.py").write_text("import time\ntime.sleep = lambda seconds: None\n")
-    monkeypatch.setenv("PYTHONPATH", str(directory))
-
-
 @pytest.fixture
 def unit():
     """Write a unit file or link, and remove those outside /etc again."""

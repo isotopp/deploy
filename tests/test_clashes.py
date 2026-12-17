@@ -518,3 +518,9 @@ def test_delete_keeps_an_account_that_another_project_uses(server, capsys) -> No
     assert server.run("--json", "delete", "wiki") == 0
     assert "userdel" not in (server.stage / "cmdlog.sh").read_text(encoding="utf-8")
     assert any("project docs uses them too" in text for text in warnings(capsys))
+
+
+def test_an_unreadable_fragment_of_another_project_blocks_nothing(server) -> None:
+    server.project("legacy", type="custom", config=True)
+    (server.projects / "legacy.conf").write_bytes(b"ServerAlias caf\xe9.example.net\n")
+    assert server.run(*proxy("new", "new.example.net")) == 0
