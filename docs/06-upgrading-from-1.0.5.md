@@ -666,7 +666,8 @@ for a private key, `chmod 700` for the home of a person.
   keep working as before, and `deploy restart` prints a warning. See
   [Names And Ports In Use](03-site-lifecycle.md#names-and-ports-in-use).
 - **`import`** wants an existing normal account and checkout, and shows you the fragment of
-  a `custom` project before it installs it. See [Import](03-site-lifecycle.md#import).
+  a `custom` project before it installs it. It also warns about settings that publish more than
+  usual. See [Import](03-site-lifecycle.md#import).
 
 ## If You Run `deploy` From Scripts
 

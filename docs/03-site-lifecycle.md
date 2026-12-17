@@ -216,6 +216,10 @@ The same rules apply with `--dry-run` and `--configtest`.
 
 A file `./<name>.conf` beside any other project type is refused. Find out why it is there, then move it away.
 
+### Settings that publish more
+
+A warning names a setting in the file that publishes more than usual: `directory_listing` for a [list of all files](04-site-types.md#directory-listings), or `allow_dotfiles` for [hidden addresses](04-site-types.md#hidden-addresses). The import works all the same. If you do not want the setting, remove it from the file and import again. There is no warning if the project has the same setting already.
+
 ### Existing projects
 
 An import cannot change the type of an existing project.
