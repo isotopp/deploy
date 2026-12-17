@@ -67,6 +67,7 @@ def guide(clean_system, systemctl, tmp_path) -> Iterator[Guide]:
         environment={**os.environ, "PATH": path, "CURL_HOME": str(tmp_path)},
     )
     shutil.rmtree("/root/upgrade", ignore_errors=True)
+    shutil.rmtree("/root/limits", ignore_errors=True)
 
 
 def kris(*command: str) -> str:
@@ -373,6 +374,21 @@ def test_documented_steps_free_a_system_service_and_mark_a_changed_one(
         assert not (units / "deploy-sshd.service").exists()
 
         unit = units / "wiki.service"
+        old = unit.read_text("utf-8")
+        guide.succeed("deploy --configtest /root/limits restart wiki --confine")
+        assert unit.read_text("utf-8") == old
+        compared = guide.follow(
+            "diff -u /etc/systemd/system/wiki.service "
+            "/root/limits/etc/systemd/system/wiki.service"
+        )
+        assert "\n+ProtectSystem=strict\n" in compared.stdout
+        guide.succeed("deploy restart wiki --confine")
+        assert "ProtectSystem=strict\n" in unit.read_text("utf-8")
+        guide.succeed(
+            "mv /etc/systemd/system/wiki.service.before-confine /etc/systemd/system/wiki.service"
+        )
+        assert unit.read_text("utf-8") == old
+
         unit.write_text(unit.read_text("utf-8").replace("RestartSec=5", "RestartSec=9"), "utf-8")
         guide.succeed("sed -i '1i # deploy-project: wiki' /etc/systemd/system/wiki.service")
         deleted = deploy_cli("delete", "wiki")

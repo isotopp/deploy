@@ -23,6 +23,7 @@ from .output import dump_json
 from .project_store import ProjectStore
 from .runner import CommandResult, CommandRunner
 from .runtime import RunMode
+from .service_limits import confine_service, plan_confinement, saved_unit_path
 from .service_units import (
     ServiceUnit,
     UnitOwner,
@@ -174,6 +175,7 @@ def _delete_go_site_service(
     unit_path = options.execution.stage_path(go_site_service_unit_path(project))
     if options.execution.mode is not RunMode.DRY_RUN:
         unit_path.unlink(missing_ok=True)
+        saved_unit_path(unit_path).unlink(missing_ok=True)
     result = runner.run(["systemctl", "daemon-reload"], check=not force)
     warnings.extend(_forced_command_warnings(result))
     return unit_path, warnings
@@ -286,7 +288,7 @@ def adopt_project(project: DeployProject, options: CommonOptions) -> int:
     return 0
 
 
-def restart_project(name: str, options: CommonOptions) -> int:
+def restart_project(name: str, options: CommonOptions, *, confine: bool = False) -> int:
     reporter = options.execution.reporter
     store = ProjectStore(options.project_dir, context=options.execution)
     with reporter.step("load project") if reporter else _noop_context():
@@ -294,12 +296,19 @@ def restart_project(name: str, options: CommonOptions) -> int:
     if isinstance(project, GoSiteProject):
         with reporter.step("check go service") if reporter else _noop_context():
             ensure_unit_can_be_controlled(project, options, "restart")
+    # Refuses before anything is written.
+    new_limits = plan_confinement(project, options) if confine else None
     with reporter.step("write apache state") if reporter else _noop_context():
         written, warnings = write_apache_state(project, options=options, store=store)
     if isinstance(project, GoSiteProject):
         with reporter.step("restart go service") if reporter else _noop_context():
-            runner = CommandRunner(options.execution)
-            runner.run(["systemctl", "restart", go_site_service_unit_name(project)])
+            if new_limits is not None:
+                unit_files, unit_warnings = confine_service(new_limits, options)
+                written.update(unit_files)
+                warnings = [*unit_warnings, *warnings]
+            else:
+                runner = CommandRunner(options.execution)
+                runner.run(["systemctl", "restart", go_site_service_unit_name(project)])
     with reporter.step("restart httpd") if reporter else _noop_context():
         restart_httpd(options)
     if options.json_output:

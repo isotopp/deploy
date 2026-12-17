@@ -404,6 +404,67 @@ git config --global --fixed-value --unset-all safe.directory /home/oldsite/check
 If `update` refuses a Git tree on this server, see
 [What Works Differently](#what-works-differently).
 
+### Limit Your Go Sites
+
+From version 2.0.0 on, systemd limits what new `go` sites can do: they can write only in their
+home and do not see other homes. [Limits Of Go Services](04-site-types.md#limits-of-go-services)
+has the details. Services that exist already stay as they are until you change them, because an
+application may need something that the limits forbid. Do this for one `go` site after the
+other. The example is a site `wiki` with the user `wiki` and the home `/home/wiki`.
+
+First look for files that the application keeps outside its home:
+
+```sh
+find /srv /var /opt /tmp -user wiki
+```
+
+`/var/spool/mail/wiki` is normal. For other files, move them into the home and tell the
+application, or [allow the directory](04-site-types.md#loosen-a-limit). Also do this for
+directories of others that it uses below `/home`. Files in `/tmp` disappear from its view.
+
+Then look at what will change. Use the name of the service from the output. It is
+`wiki.service` for sites from 1.0.5:
+
+```sh
+deploy --configtest /root/limits restart wiki --confine
+diff -u /etc/systemd/system/wiki.service /root/limits/etc/systemd/system/wiki.service
+```
+
+Apply it. The site is offline for a moment:
+
+```sh
+deploy restart wiki --confine
+```
+
+Open the site in a browser and try what writes something, such as a login or an upload. If it
+fails, look for the reason:
+
+```sh
+journalctl -u wiki.service -n 50
+```
+
+"Read-only file system" or "no such file or directory" names what the application needs.
+[Loosen A Limit](04-site-types.md#loosen-a-limit) shows how to allow it. If you need the site
+back at once, put the old file back:
+
+```sh
+mv /etc/systemd/system/wiki.service.before-confine /etc/systemd/system/wiki.service
+systemctl daemon-reload
+systemctl restart wiki.service
+```
+
+The command refuses a file that contains anything that `deploy` did not write:
+
+- **It says that the file was not written by `deploy`, or was changed.** If the file serves
+  only this site, [mark it](#go-sites-whose-service-file-was-changed) and try again.
+- **It names lines of the file.** Copy the settings that you need to a file of your own with
+  `systemctl edit wiki.service`, below a line `[Service]`. Some replace a setting of `deploy`
+  that can exist only once, such as `ExecStart`. Write an empty `ExecStart=` before it. Then
+  remove the named lines from `/etc/systemd/system/wiki.service` and try again. Lines that only
+  had an old host name or user can simply go.
+- **It says that a file from an earlier run still exists.** Remove the file whose name ends in
+  `.before-confine` if you no longer need it.
+
 ## Step 7: Check Whether Somebody Became Root
 
 **No check can prove that nobody did.** Somebody with root access can remove all traces. But
@@ -509,6 +570,9 @@ for a private key, `chmod 700` for the home of a person.
   keep theirs. `deploy` no longer touches services of the system or of other sites, and
   `delete` leaves services alone that it did not write. See
   [Services Of Go Sites](03-site-lifecycle.md#services-of-go-sites).
+- **New `go` sites have limits**, from version 2.0.0 on. An application that writes outside its
+  home or uses `sudo` does not work without changes. See
+  [Limits Of Go Services](04-site-types.md#limits-of-go-services).
 - **`import`** wants an existing normal account and checkout, and shows you the fragment of
   a `custom` project before it installs it. See [Import](03-site-lifecycle.md#import).
 
@@ -553,7 +617,7 @@ for a private key, `chmod 700` for the home of a person.
   ```
 
 - **`create go`** writes `deploy-<name>.service`. Scripts that use `<name>.service` need the
-  new name, or `--service-name <name>`.
+  new name, or `--service-name <name>`. It does not check that the service keeps running.
 - **`delete` of a `go` site** succeeds if it leaves a service alone or finds none.
   `systemd_unit_file` in its JSON output is `null` then, and `warnings` has the reason.
 - **Refused values:** commands that 1.0.5 accepted can now fail with exit status 1, before

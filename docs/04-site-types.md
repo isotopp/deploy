@@ -15,7 +15,7 @@ This page describes the supported project types and their expected fields.
 | `--project-dir-name` | A directory below the home, such as `checkout` or `sites/www`. |
 | `--source` with `--source-type git` | `https://host/path`, `ssh://user@host/path`, `user@host:path`, or an absolute local path. New records must not contain a [password or token](#private-repositories). |
 | `--source` with `--source-type local_git` | A local path, absolute or relative to the current directory. No `:`, `*` or control characters, and no leading `-`. |
-| `--upstream-port` | 1 to 65535. |
+| `--upstream-port` | 1 to 65535. A `go` site needs [1024 or higher](#limits-of-go-services). |
 | `--binary-name` | A file in the checkout, such as `wiki` or `bin/wiki`. |
 | `--service-name` | Letters, digits, `.`, `_`, `@` and `-`, at most 128. Starts with a letter, digit or `_`. Leave out `.service`. `create` refuses names that are [already in use](03-site-lifecycle.md#services-of-go-sites). |
 
@@ -312,6 +312,107 @@ stores it as `service_name`.
 uses, before it changes anything. It looks at the machine it runs on, also with `--dry-run`
 and `--configtest`. [Services Of Go Sites](03-site-lifecycle.md#services-of-go-sites)
 explains which services `deploy` touches.
+
+### Limits Of Go Services
+
+systemd limits what the service of a `go` site can do. If somebody breaks into the
+application, they do not get much further. For the application this means:
+
+- **It can write only in its home**, which includes the checkout. `/tmp`, `/var/tmp` and
+  `/dev/shm` are its own. Others do not see the files there, and they are deleted when the
+  service stops. So keep databases in the home.
+- **It sees no other directory below `/home`**, and nothing in `/root`. `HOME` is the home in
+  the record.
+- **It cannot get more rights.** `sudo`, and programs like `sendmail` that work with the rights
+  of another account, fail. Send mail over SMTP instead, for example to port 25 of this server.
+- **It cannot open a port below 1024.** The application listens on the port that you gave as
+  `--upstream-port`, so use 1024 or higher. Apache provides 80 and 443.
+
+The network, DNS, certificates, time zones, sockets of other services such as a database in
+`/run`, and other programs on the server work as usual.
+
+Homes of other sites outside `/home`, such as `/srv/shop`, stay visible. The application can
+read there what the file permissions allow, but it cannot write.
+[Hide such a home](#loosen-a-limit) if it contains anything private.
+
+The whole file, for a site `wiki` with the home `/home/wiki`:
+
+```ini
+# Written by deploy. The next line tells deploy that this file is its own.
+# deploy-project: wiki
+[Unit]
+Description=wiki.snackbag.net Go service
+After=network.target
+
+[Service]
+Type=simple
+User=wiki
+Group=wiki
+WorkingDirectory=/home/wiki/checkout
+ExecStart=/home/wiki/checkout/wiki
+Restart=always
+RestartSec=5
+Environment=HOME=/home/wiki
+BindPaths=/home/wiki
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=tmpfs
+PrivateTmp=yes
+TemporaryFileSystem=/dev/shm:mode=1777
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`man systemd.exec` explains each setting. Services from earlier versions get these limits only
+[when you ask for it](06-upgrading-from-1.0.5.md#limit-your-go-sites).
+
+### Loosen A Limit
+
+If an application needs more, add only that. Do not change the file of `deploy`. This opens an
+editor for a file of your own, which systemd reads in addition:
+
+```sh
+systemctl edit deploy-wiki.service
+```
+
+Write the settings between the comments at the top, below a line `[Service]`. For example:
+
+```ini
+[Service]
+ReadWritePaths=/srv/photos
+```
+
+| The application needs | Setting |
+|---|---|
+| to write in a directory outside `/home` | `ReadWritePaths=/srv/photos` |
+| to read a directory below `/home` | `BindReadOnlyPaths=/home/kris/photos` |
+| to write in a directory below `/home` | `BindPaths=/home/kris/photos` |
+| an environment variable | `Environment=NAME=value` |
+| not to see the home of another site | `InaccessiblePaths=-/srv/shop` |
+
+The file permissions still apply: the user of the site must also be allowed to read or write
+there. If a directory may be missing, write a `-` before its path. Otherwise the service does
+not start without it. Then restart the site and look at the service:
+
+```sh
+deploy restart wiki
+systemctl status deploy-wiki.service
+```
+
+If it does not run, `journalctl -u deploy-wiki.service -n 50` shows why. "Read-only file
+system" means that the application wanted to write outside its home.
+
+`deploy` keeps your file in `/etc/systemd/system/deploy-wiki.service.d` and does not change it.
+`deploy delete` leaves it behind too, and `create` then refuses the name. Remove the directory
+when you no longer need it.
 
 ## When To Use Custom Instead Of A Typed Site
 
