@@ -586,6 +586,17 @@ for a private key, `chmod 700` for the home of a person.
 - **Passwords and tokens in source addresses**, from version 2.0.0: `create`, `adopt`,
   `import` and `export` refuse them with exit status 1. The output of `--json` has `<hidden>`
   in their place, so a script cannot copy `source` from it.
+- **Errors**, from version 2.0.0: they are one line that starts with `error:` on standard error,
+  without a Python traceback. The exit status is still 1, and 2 for wrong arguments. Ctrl-C now
+  gives 130. With `--json`, standard output has a JSON document with `error` and `mode`, so
+  check the exit status or look for `error` before you read other fields.
+  [Errors For Scripts](02-testing-and-safe-generation.md#errors-for-scripts) lists the types.
+- **`--json` prints only JSON to standard output**, from version 2.0.0. The output of `git`,
+  `uv`, `systemctl` and other programs goes to standard error. Before, it came first on
+  standard output.
+- **Root**, from version 2.0.0: commands that change the server stop at once with exit status 1
+  if you are not root. See
+  [Commands That Need Root](02-testing-and-safe-generation.md#commands-that-need-root).
 - **`bootstrap-apache` needs `--admin-email` once**, from version 2.0.0 on. Without a stored
   address it stops with exit status 1 and changes nothing. It never asks a question. A run
   with `--configtest` stores the address below its prefix only. So a script that only uses

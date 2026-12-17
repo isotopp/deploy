@@ -21,9 +21,8 @@ from .errors import (
     CommandExecutionError,
     ProjectNotFoundError,
     ProjectValidationError,
-    SettingsError,
 )
-from .fs import FileSystem
+from .fs import FileSystem, read_text
 from .gitops import build_update_plan, local_git_source
 from .models import CustomProject, DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
 from .output import dump_json
@@ -194,7 +193,7 @@ def create_project(project: DeployProject, options: CommonOptions) -> int:
         project = prepare_project_for_create(project)
         fragment: str | None = None
         if isinstance(project, CustomProject) and options.config_file is not None:
-            fragment = options.config_file.read_text(encoding="utf-8")
+            fragment = read_text(options.config_file)
     with reporter.step("preflight create") if reporter else _noop_context():
         clash_warnings = check_new_site(project, options, "create", fragment=fragment)
         if isinstance(project, GoSiteProject):
@@ -620,7 +619,9 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
                 backup_archive, purge_warnings = _purge_account(project, account_user, options)
             except CommandExecutionError as exc:
                 # A service that is still running can be the cause.
-                raise CommandExecutionError("; ".join([str(exc), *service_warnings])) from exc
+                for warning in service_warnings:
+                    exc.add_note(f"warning: {warning}")
+                raise
             warnings.extend(purge_warnings)
     _print_delete_report(
         DeleteReport(
@@ -740,6 +741,23 @@ def update_project(name: str, options: CommonOptions) -> int:
     return 0
 
 
+def _warn_about_unreadable_logs(paths: list[Path], options: CommonOptions) -> None:
+    """Explain why `logs` stays silent. Somebody may still be allowed to read one of them."""
+    if options.execution.mode is not RunMode.LIVE:
+        return
+    for path in paths:
+        try:
+            path.open("rb").close()
+        except PermissionError:
+            print(
+                f"warning: you are not allowed to read {path}, so its lines do not appear here. "
+                "Become root to see them, for example with 'sudo -i'.",
+                file=sys.stderr,
+            )
+        except OSError:
+            pass  # tail says so.
+
+
 def logs_project(name: str, options: CommonOptions) -> int:
     reporter = options.execution.reporter
     store = ProjectStore(options.project_dir, context=options.execution)
@@ -748,6 +766,7 @@ def logs_project(name: str, options: CommonOptions) -> int:
     with reporter.step("resolve log paths") if reporter else _noop_context():
         error_log = DeploySettings().paths.apache_log_dir / f"error-{project.hostname}.log"
         access_log = DeploySettings().paths.apache_log_dir / f"access-{project.hostname}.log"
+    _warn_about_unreadable_logs([error_log, access_log], options)
     runner = CommandRunner(options.execution)
     with reporter.step("open logs") if reporter else _noop_context():
         commands = [["tail", "-F", str(error_log), str(access_log)]]
@@ -809,19 +828,14 @@ def bootstrap_apache(
     additional_ips: list[str],
     admin_email: str | None,
 ) -> int:
-    try:
-        result = run_bootstrap(
-            settings=DeploySettings(),
-            context=options.execution,
-            mode_all=mode_all,
-            mode_ip_only=mode_ip_only,
-            admin_email=admin_email,
-            additional_ips=additional_ips,
-        )
-    except (ProjectValidationError, SettingsError) as exc:
-        # Everybody who upgrades meets this error, so it must not look like a crash.
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
+    result = run_bootstrap(
+        settings=DeploySettings(),
+        context=options.execution,
+        mode_all=mode_all,
+        mode_ip_only=mode_ip_only,
+        admin_email=admin_email,
+        additional_ips=additional_ips,
+    )
     # A question here could block a script forever, so this only informs.
     if result.first_run:
         print(CERTIFICATE_TERMS, file=sys.stderr)

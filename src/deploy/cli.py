@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import argparse
 import importlib.metadata
+import io
 import json
+import os
 import sys
 import tomllib
 from collections.abc import Sequence
 from pathlib import Path
+from typing import NoReturn
 
 from .apache import render_site_config
 from .apache_state import write_apache_state
@@ -21,7 +24,14 @@ from .command_handlers import (
     restart_project,
     update_project,
 )
-from .errors import ImportPreflightError, ProjectNotFoundError, ProjectValidationError
+from .credentials import hide_credentials
+from .error_output import ErrorReport, describe_error, print_error, print_error_document
+from .errors import (
+    ImportPreflightError,
+    ProjectNotFoundError,
+    ProjectValidationError,
+    RootRequiredError,
+)
 from .export_files import write_export
 from .import_checks import check_imported_project, confirm_fragment, read_fragment
 from .models import (
@@ -41,10 +51,42 @@ from .project_store import ProjectStore
 from .runtime import ExecutionContext, RunMode, VerboseReporter
 from .settings import DeploySettings
 
+# Exit statuses, as shells report a program that such a signal ended.
+INTERRUPTED = 130
+CLOSED_PIPE = 141
+
+GLOBAL_OPTIONS = ("--json", "--verbose", "--dry-run", "--configtest")
+CHANGING_COMMANDS = frozenset(
+    {
+        "create", "adopt", "import", "restart", "start", "stop", "update", "delete",
+        "bootstrap-apache",
+    }
+)  # fmt: skip
+
+
+class UsageError(SystemExit):
+    """Raised for wrong arguments, after argparse has explained them."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(2)
+        self.message = message
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        message = hide_credentials(message)
+        misplaced = [option for option in GLOBAL_OPTIONS if option in message.split()]
+        if message.startswith("unrecognized arguments: ") and misplaced:
+            option = misplaced[0]
+            message += f". Put {option} before the command, as in 'deploy {option} show ...'"
+        self.print_usage(sys.stderr)
+        print(f"{self.prog}: error: {message}", file=sys.stderr)
+        raise UsageError(message)
+
 
 def build_parser() -> argparse.ArgumentParser:
     settings = DeploySettings()
-    parser = argparse.ArgumentParser(prog="deploy")
+    parser = Parser(prog="deploy")
     parser.add_argument(
         "--json",
         action="store_true",
@@ -320,21 +362,50 @@ def add_allow_dotfiles_arg(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def run_mode(args: argparse.Namespace) -> RunMode:
+    if args.configtest is not None:
+        return RunMode.CONFIGTEST
+    return RunMode.DRY_RUN if args.dry_run else RunMode.LIVE
+
+
+def changes_server(args: argparse.Namespace) -> bool:
+    return args.command in CHANGING_COMMANDS and run_mode(args) is RunMode.LIVE
+
+
+def check_root(args: argparse.Namespace) -> None:
+    """Stop before a command that would fail halfway.
+
+    Somebody who points all three path options elsewhere works on files of their own, so there
+    the system decides what they may do. bootstrap-apache ignores these options.
+    """
+    if not changes_server(args) or os.geteuid() == 0:
+        return
+    system = DeploySettings().paths
+    uses_system_files = (
+        args.command == "bootstrap-apache"
+        or os.path.realpath(args.project_dir) == os.path.realpath(system.project_dir)
+        or os.path.realpath(args.apache_sites_dir) == os.path.realpath(system.apache_sites_dir)
+        or os.path.realpath(args.apache_tls_config) == os.path.realpath(system.apache_tls_config)
+    )
+    if uses_system_files:
+        raise RootRequiredError(
+            f"'deploy {args.command}' needs root, because it changes this server. Nothing was "
+            "changed. Become root, for example with 'sudo -i', and run the command again. "
+            f"For a preview without root, write --dry-run before {args.command}."
+        )
+
+
 def common_options(args: argparse.Namespace) -> CommonOptions:
     settings = DeploySettings()
     reporter = None
     if args.verbose and not args.json_output:
         reporter = VerboseReporter(phase=args.command)
-    if args.configtest is not None:
-        execution = ExecutionContext(
-            mode=RunMode.CONFIGTEST,
-            configtest_prefix=args.configtest,
-            reporter=reporter,
-        )
-    elif args.dry_run:
-        execution = ExecutionContext(mode=RunMode.DRY_RUN, reporter=reporter)
-    else:
-        execution = ExecutionContext(mode=RunMode.LIVE, reporter=reporter)
+    execution = ExecutionContext(
+        mode=run_mode(args),
+        configtest_prefix=args.configtest,
+        reporter=reporter,
+        json_output=args.json_output,
+    )
     return CommonOptions(
         json_output=args.json_output,
         verbose=args.verbose,
@@ -548,7 +619,15 @@ def import_project(
         try:
             record = json.loads(import_path.read_text(encoding="utf-8"))
         except FileNotFoundError as exc:
-            raise ProjectNotFoundError(f"import file {import_path} does not exist") from exc
+            raise ProjectNotFoundError(
+                f"import file {import_path} does not exist in the current directory, "
+                f"{Path.cwd()}. Change to the directory that has the file."
+            ) from exc
+        except (ValueError, RecursionError) as exc:
+            raise ImportPreflightError(
+                f"import file {import_path} is not valid JSON: {exc}. Correct it, or export the "
+                "project again."
+            ) from exc
     with reporter.step("validate import file") if reporter else _noop_context():
         if not isinstance(record, dict):
             raise ImportPreflightError("import file must contain a JSON object")
@@ -660,9 +739,7 @@ class _noop_context:
         return False
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+def run_command(args: argparse.Namespace) -> int:
     options = common_options(args)
     store = ProjectStore(options.project_dir)
 
@@ -777,9 +854,69 @@ def main(argv: Sequence[str] | None = None) -> int:
             options.execution.reporter.print_summary()
         return result
 
-    parser.error(f"unsupported command: {args.command}")
-    return 2
+    raise AssertionError(f"unsupported command: {args.command}")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run one command. Errors reach the caller as exceptions; `run` explains them."""
+    return run_command(build_parser().parse_args(argv))
+
+
+def run(argv: Sequence[str] | None = None) -> int:
+    """Run one command for the operator, and explain every error. This is the entry point."""
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    # Until the arguments are understood, look for the words themselves.
+    json_output, verbose = "--json" in arguments, "--verbose" in arguments
+    mode: str | None = None
+    changing = False
+    status: int | None = None
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        # A character that the terminal cannot show must not stop a command halfway.
+        sys.stdout.reconfigure(errors="backslashreplace")
+    try:
+        args = build_parser().parse_args(arguments)
+        json_output, verbose = args.json_output, args.verbose
+        mode = run_mode(args).value
+        check_root(args)
+        changing = changes_server(args)
+        status = run_command(args)
+        sys.stdout.flush()
+        return status
+    except UsageError as exc:
+        # argparse has explained it on stderr.
+        if json_output:
+            report = ErrorReport("usage", exc.message)
+            print_error_document(report, mode=None)
+        raise
+    except KeyboardInterrupt as exc:
+        report = describe_error(exc, changing=changing)
+        print_error(report, json_output=json_output, mode=mode)
+        return INTERRUPTED
+    except BrokenPipeError as exc:
+        # The reader of the output has gone, as after `| head -1`.
+        if not changing:
+            return CLOSED_PIPE
+        if status is not None:
+            return status
+        report = describe_error(exc, changing=changing)
+        print_error(report, exc if verbose else None, json_output=json_output, mode=mode)
+        return 1
+    except Exception as exc:
+        report = describe_error(exc, changing=changing)
+        print_error(report, exc if verbose else None, json_output=json_output, mode=mode)
+        return 1
+    finally:
+        _drop_unwritable_output()
+
+
+def _drop_unwritable_output() -> None:
+    """Keep Python from failing again at its exit, when it writes what is left."""
+    try:
+        sys.stdout.flush()
+    except OSError:
+        with open(os.devnull, "w") as nowhere:
+            os.dup2(nowhere.fileno(), sys.stdout.fileno())
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    raise SystemExit(run())

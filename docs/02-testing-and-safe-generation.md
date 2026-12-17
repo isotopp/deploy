@@ -92,6 +92,123 @@ Example:
 deploy --json --configtest /root/testconfig restart wiki
 ```
 
+Standard output then has one JSON document and nothing else. Warnings, and the output of
+programs such as `git` and `systemctl`, go to standard error. With `logs`, the lines of the
+logs go there too. Options such as `--json` and `--dry-run` come before the command.
+
+## Errors And Exit Status
+
+If something is wrong, `deploy` prints a line that starts with `error:` to standard error. It
+says what is wrong and, where `deploy` can know it, what to do. More lines may follow. The
+messages of `git` or `systemctl` appear above it.
+
+| Exit status | Meaning |
+|---|---|
+| 0 | It worked. `logs` also ends with 0 after Ctrl-C. |
+| 1 | It failed, or you declined the question of `import`. |
+| 2 | The arguments are wrong, for example a missing option. |
+| 130 | You pressed Ctrl-C. |
+| 141 | The program that read the output ended early, as in `deploy show wiki \| head -1`. |
+
+`--verbose` also prints the Python traceback, which helps developers. Passwords and tokens in
+addresses are hidden there too. But read it before you publish it: it may show names and paths
+of your server.
+
+If a message says "this is a bug in deploy", please report it with the lines below it. They
+name the place in the program.
+
+### Commands That Need Root
+
+`create`, `adopt`, `import`, `restart`, `start`, `stop`, `update`, `delete` and
+`bootstrap-apache` change the server. Without root, they stop before they do anything.
+`--dry-run` and `--configtest` work without root, and so do `show`, `export` and `version`.
+`logs` also starts without root, but prints a warning if you may not read the files.
+
+There is one exception, for tests and unusual servers. If `--project-dir`, `--apache-sites-dir`
+and `--apache-tls-config` all name other places than the usual ones, `deploy` does not ask for
+root, and you need your own arrangement for `systemctl`. `bootstrap-apache` always needs root.
+
+### Errors For Scripts
+
+With `--json`, the JSON document on standard output describes the error. The text still goes
+to standard error.
+
+```json
+{
+  "error": {
+    "message": "project wiki does not exist. 'deploy show projects' lists those that do.",
+    "notes": [],
+    "type": "project_not_found"
+  },
+  "mode": "live"
+}
+```
+
+Check the exit status first, then `error.type`. The words in `message` and `notes` can change
+in any version. `mode` is `live`, `dry_run` or `configtest`, or `null` if the arguments were
+wrong.
+
+| `type` | Meaning |
+|---|---|
+| `usage` | The arguments are wrong. Exit status 2. |
+| `interrupted` | Ctrl-C. Exit status 130. |
+| `root_required` | The command needs root. Nothing was changed. |
+| `project_not_found` | There is no such project, or no such file to import. |
+| `project_validation` | A value is not allowed, in an option or in a project record. |
+| `create_preflight`, `adopt_preflight`, `import_preflight`, `update_preflight` | The command refuses to start, because the server or the file to import does not fit. |
+| `site_clash` | A name, host name, port or account is [in use](03-site-lifecycle.md#names-and-ports-in-use). |
+| `service_unit` | The service belongs to the system or to another site, cannot be replaced, or does not keep running with `--confine`. |
+| `source_repository` | The local Git tree cannot be used. |
+| `site_file` | A file in the site's checkout cannot be used, such as `pyproject.toml`. |
+| `settings` | `/etc/deploy/config.json` is missing a value or damaged. |
+| `export` | `export` could not write its files. |
+| `file` | A file is missing, not permitted, or the disk is full or read-only. |
+| `file_content` | A file is not UTF-8 text. |
+| `missing_program` | A program such as `git`, `uv` or `go` is not installed. |
+| `command_execution` | A program failed. Its messages are on standard error. |
+| `output_limit` | A program printed too much or took too long. |
+| `address_lookup` | `bootstrap-apache` could not find out the external IP address. |
+| `internal` | A bug in `deploy`. |
+
+Later versions may add more types.
+
+### After A Failed Command
+
+`deploy` works step by step and does not undo the steps before an error. First correct what
+the message names. Then:
+
+- **`import`, `restart`, `start`, `stop`, `update`, `bootstrap-apache`:** run the same command
+  again.
+- **`adopt`:** run it again. If it says that the project exists already, run
+  `deploy restart <name>` instead.
+- **`delete`:** run it again. If the project no longer exists, the account of the site may be
+  left. Remove it as described below.
+- **`create`:** run it again. If it says that the project exists already, the site is complete,
+  so run `deploy restart <name>` instead. If it says that the user exists already, an earlier
+  `create` may have left the account behind. The message then has the command that removes it.
+
+Removing an account deletes all its files. So before you do it by hand, make sure that `deploy`
+made it for this site. The output of this command must contain `Website owner`, followed by the host name of the
+site:
+
+```sh
+getent passwd blog
+```
+
+Only then remove it:
+
+```sh
+userdel -r blog
+```
+
+A failed `create go` may also leave its service. Remove the service before the account:
+
+```sh
+systemctl disable --now deploy-blog.service
+rm /etc/systemd/system/deploy-blog.service
+systemctl daemon-reload
+```
+
 ## Comparing Generated Config To Live Config
 
 Typical workflow:

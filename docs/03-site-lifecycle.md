@@ -1,6 +1,8 @@
 # Site Lifecycle
 
-This page covers the normal operational commands after a project record exists.
+This page covers the normal operational commands after a project record exists. Commands that
+change something need root. [Errors And Exit Status](02-testing-and-safe-generation.md#errors-and-exit-status)
+explains what to do if a command fails.
 
 ## Invalid Records
 
@@ -303,7 +305,9 @@ It runs in the checkout as the site's user, whatever its name. `update` ignores 
 ordinary file that the site's user can read. The message names the project and the line,
 but does not show the content. The new commit is already in the checkout then. Correct the
 file in the repository and run `deploy update` again. If this happens during `create`, the
-account and its home stay behind. Remove them with `userdel -r <user>` before you try again.
+account and its home stay behind.
+[After A Failed Command](02-testing-and-safe-generation.md#after-a-failed-command) says how to
+remove them before you try again.
 
 `--dry-run` and `--configtest` pull nothing, so they cannot know the updater. They show
 `<updater named in ...>` instead.
@@ -366,6 +370,9 @@ For `go` sites:
 
 Press Ctrl-C to stop. If one of the programs cannot start or ends by itself,
 `deploy` stops the other one too.
+
+On Fedora, only root may read these files. As another user, you get a warning and no lines from
+them.
 
 Examples:
 
