@@ -36,3 +36,21 @@ No criterion is missing entirely. Checked without findings: T-01 to T-12, T-14, 
 Not asked for, and kept, because the reports explain them and they do no harm: more limits for
 `go` services than T-19 lists, the lock, the search for killed commands and the check in `stop`
 (T-15), refusing a shared account in `create` (T-11), refusing query strings in sources (T-10).
+
+## Security
+
+A third reviewer looked for what an attacker or a mistake can still do. "Proven" means: run as
+root in the test container.
+
+| # | Severity | Finding | Resolution |
+|---|---|---|---|
+| SE-01 | High, proven | A site replaces its checkout with a symbolic link. `delete` then saves the target too, and prints `rm -rf` for it, not quoted. So the operator can delete other data or run a command of the site as root. A link to `/`, or one that leads nowhere, keeps the account. | open: T-27 |
+| SE-02 | High, proven | The same as SP-01. A second `create` of the same site, started at the same time, gives the same wrong advice. | open: with T-25 |
+| SE-03 | Medium, proven | Commands read and check before they take the lock, and `delete` gives it back early. Two `create` at once can use the same host name. `restart` during `delete` brings the site back while it is removed. | open: T-28 |
+| SE-04 | Medium, proven | A checkout replaced with a symbolic link publishes files of others that Apache can read. Inside the checkout, such links are refused. | open: T-27 |
+| SE-05 | Low | `bootstrap-apache --all` names a directory for old logs that nothing creates, which probably stops log rotation. | open: T-27 |
+| SE-06 | Hardening | `import` does not point out `allow_dotfiles` and `directory_listing` in a record from somebody else. | open: T-27 |
+| SE-07 | Hardening | A warning prints paths that the site chose without escaping them. | open: T-27 |
+
+Found sound: Git and permission changes in checkouts, the rollback, notices, how backups are
+written, validation, service units, the status page, hidden credentials, `export`.

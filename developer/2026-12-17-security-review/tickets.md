@@ -2,7 +2,8 @@
 
 Status: **approved** as a whole set on 2026-12-17; T-18
 retired, T-15 extended, T-22 and T-23 added to the first release, and
-T-24 to T-26 added to the second by the operator the same day. Derived from the approved
+T-24 to T-26 added to the second by the operator the same day.
+T-27 and T-28 fix what the [code review](code-review.md) found. Derived from the approved
 [user stories](user-stories.md) and the [security review](security-review.md).
 
 - Integration branch: `claude/security-review-deploy-helper-5f461f`
@@ -35,6 +36,8 @@ flowchart TB
   T24["T-24: Refuse dotfiles everywhere"]
   T25["T-25: Wait for the certificate"]
   T26["T-26: Write a changelog"]
+  T27["T-27: Fix the review findings about sites"]
+  T28["T-28: Fix the review findings about commands"]
   T01 --> T02
   T01 --> T03
   T01 --> T04
@@ -79,13 +82,17 @@ flowchart TB
   T25 --> T21
   T15 --> T26
   T25 --> T26
+  T25 --> T28
+  T27 --> T28
+  T27 --> T21
+  T28 --> T21
 
   classDef done fill:#2da44e,stroke:#116329,color:#ffffff,stroke-width:1px
   classDef inflight fill:#f5b942,stroke:#7d4e00,color:#000000,stroke-width:4px
   classDef todo fill:#cf222e,stroke:#82071e,color:#ffffff,stroke-width:2px,stroke-dasharray:6 4
   class T01,T02,T03,T04,T05,T06,T07,T08,T09,T10,T11,T12,T13,T14,T15,T16,T17,T19,T20,T22,T23,T24 done
-  class T25,T26 inflight
-  class T21 todo
+  class T25,T26,T27 inflight
+  class T21,T28 todo
 ```
 
 🟢 done · 🔶 in flight · 🟥 not done
@@ -111,12 +118,14 @@ flowchart TB
 | 🟢 [T-17: Restrict the server status page](#t-17) | [T-02](#t-02) | `55da19c` |
 | 🟢 [T-19: Confine Go services](#t-19) | [T-01](#t-01), [T-12](#t-12) | `1505fcd` |
 | 🟢 [T-20: Explain errors plainly](#t-20) | none | `52fcda7` |
-| 🟥 [T-21: Write the safety guide and finish the docs](#t-21) | [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20), [T-24](#t-24), [T-25](#t-25) | |
+| 🟥 [T-21: Write the safety guide and finish the docs](#t-21) | [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20), [T-24](#t-24), [T-25](#t-25), [T-27](#t-27), [T-28](#t-28) | |
 | 🟢 [T-22: Refuse system accounts in adopt](#t-22) | [T-07](#t-07) | `b074023` |
 | 🟢 [T-23: Store full paths of local sources](#t-23) | [T-03](#t-03), [T-05](#t-05) | `88e8e77` |
 | 🟢 [T-24: Refuse dotfiles everywhere](#t-24) | [T-02](#t-02), [T-08](#t-08) | `2f23818` |
 | 🔶 [T-25: Wait for the certificate](#t-25) | [T-15](#t-15) | |
 | 🔶 [T-26: Write a changelog](#t-26) | [T-15](#t-15), [T-25](#t-25) | |
+| 🔶 [T-27: Fix the review findings about sites](#t-27) | none | |
+| 🟥 [T-28: Fix the review findings about commands](#t-28) | [T-25](#t-25), [T-27](#t-27) | |
 
 ## Shared requirements
 
@@ -452,7 +461,7 @@ A beginner sees what is wrong and what to do.
 
 ### T-21: Write the safety guide and finish the docs
 
-Stories: US-09. Prerequisites: [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20), [T-24](#t-24), [T-25](#t-25).
+Stories: US-09. Prerequisites: [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20), [T-24](#t-24), [T-25](#t-25), [T-27](#t-27), [T-28](#t-28).
 
 The documentation teaches the safe way and matches the tool.
 
@@ -544,6 +553,33 @@ An operator sees at a glance what a new version changes.
 - `README.md` links to it.
 
 **Evidence:** Each entry is checked against the differences between the versions, and each ticket of a release is covered or left out on purpose. Links are checked.
+
+<a id="t-27"></a>
+
+### T-27: Fix the review findings about sites
+
+Stories: US-02, US-05. Prerequisites: none. Findings: SE-01, SE-04 to SE-07 and SP-04 in the
+[code review](code-review.md).
+
+- A site cannot influence what `delete` saves outside its home, nor the commands that it prints.
+- A checkout that the site replaced with a symbolic link publishes nothing that its user does not own.
+- Log rotation works after `bootstrap-apache --all`.
+- `--ip` and `--additional-ip` work on a server that never used `--all`.
+- Nothing that a site chose reaches the terminal unescaped. `import` names settings that publish more than the default.
+
+**Evidence:** A test for each finding fails before the change, with real accounts and real Apache where the finding needs them.
+
+<a id="t-28"></a>
+
+### T-28: Fix the review findings about commands
+
+Stories: US-04, US-06. Prerequisites: [T-25](#t-25), [T-27](#t-27), because they change the same code. Findings: SE-03, SP-03 and the open ST findings in the [code review](code-review.md).
+
+- Two commands at the same time cannot undo each other's checks: what a command reads and checks stays true until it has finished.
+- A notice stays until its own problem is solved, also if another one follows.
+- The accepted findings about code quality are fixed without changing behaviour.
+
+**Evidence:** Tests run two real commands at once. All older tests pass unchanged, except where the criteria change behaviour.
 
 ## Notes
 
