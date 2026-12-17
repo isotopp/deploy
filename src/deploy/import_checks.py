@@ -13,8 +13,7 @@ from .models import (
     CustomProject,
     DeployProject,
     GoSiteProject,
-    StaticSiteProject,
-    WsgiSiteProject,
+    SourceBackedProject,
 )
 from .output import printable
 from .runtime import RunMode
@@ -29,14 +28,12 @@ PUBLISHED = {
     "allow_dotfiles": "visitors can ask the application for hidden addresses, such as /.env",
 }
 
-SourceBackedProject = StaticSiteProject | WsgiSiteProject | GoSiteProject
-
 
 def check_imported_project(
     project: DeployProject, existing: DeployProject | None, options: CommonOptions
 ) -> tuple[DeployProject, list[str]]:
     """Return the project to store, with its home and ownership flags settled, and warnings."""
-    if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
+    if not isinstance(project, SourceBackedProject):
         return project, []
     check_new_source(project.name, project.source)
     if project.source_type == "local_git" and not project.source.startswith("/"):
@@ -63,7 +60,7 @@ def check_imported_project(
             f"not checked in this mode: that {project.username} is a normal user with home "
             f"{project.home}, and that {project.project_dir} exists there"
         )
-    if not isinstance(existing, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
+    if not isinstance(existing, SourceBackedProject):
         return project, warnings
     if _location(existing) == _location(project):
         if existing.managed_user and existing.hostname != project.hostname:
@@ -125,7 +122,7 @@ def _check_service(
 
 
 def _location(project: SourceBackedProject) -> tuple[str, Path, Path]:
-    home = source_backed_home(project) or Path()
+    home = source_backed_home(project)
     return project.username, home, home / project.project_dir
 
 

@@ -6,9 +6,11 @@ import signal
 import sys
 import threading
 from collections.abc import Generator, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from types import FrameType
 from typing import Any
+
+from .output import say
 
 
 class Interruption(KeyboardInterrupt):
@@ -52,8 +54,7 @@ class SignalGuard:
         if not self._holding:
             raise Interruption(number)
         if self._held is None:
-            with suppress(OSError):
-                print("deploy puts Apache in order first, then it stops", file=sys.stderr)
+            say("deploy puts Apache in order first, then it stops", sys.stderr)
         self._held = number
 
     @contextmanager
@@ -67,3 +68,16 @@ class SignalGuard:
     def raise_held(self) -> None:
         if self._held is not None:
             raise Interruption(self._held)
+
+
+@contextmanager
+def ignore_ctrl_c() -> Generator[None]:
+    """Let a short cleanup finish."""
+    if threading.current_thread() is not threading.main_thread():
+        yield  # Python allows handlers only there.
+        return
+    previous_handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous_handler)

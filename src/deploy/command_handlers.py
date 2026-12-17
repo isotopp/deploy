@@ -25,6 +25,8 @@ from .command_common import (
     default_home,
     prepare_project_for_adopt,
     prepare_project_for_create,
+    print_result,
+    warning_lines,
 )
 from .credentials import hide_credentials
 from .errors import (
@@ -36,11 +38,15 @@ from .errors import (
 )
 from .fs import FileSystem, read_text
 from .gitops import build_update_plan, local_git_source
-from .models import CustomProject, DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
-from .notices import warn
-from .output import dump_json, escape_controls
+from .models import (
+    CustomProject,
+    DeployProject,
+    GoSiteProject,
+    SourceBackedProject,
+)
+from .output import escape_controls, say, warn
 from .project_store import ProjectStore
-from .runner import CommandResult, CommandRunner
+from .runner import CommandRunner
 from .runtime import RunMode, shell_join
 from .service_limits import Confinement, confine_service, plan_confinement, saved_unit_path
 from .service_units import (
@@ -97,23 +103,11 @@ def stop_httpd(options: CommonOptions) -> None:
     CommandRunner(options.execution).run(["systemctl", "stop", "httpd.service"])
 
 
-def _forced_command_warnings(result: CommandResult) -> list[str]:
-    if result.returncode == 0:
-        return []
-    return [f"forced cleanup command failed ({result.returncode}): {' '.join(result.argv)}"]
-
-
-def _go_site_checkout_path(project: GoSiteProject) -> Path:
-    assert project.home is not None
-    return Path(project.home) / project.project_dir
-
-
 def _build_go_site_binary(project: GoSiteProject, options: CommonOptions) -> None:
-    checkout_path = _go_site_checkout_path(project)
     runner = CommandRunner(options.execution)
     runner.run(
         ["go", "build", "-o", go_site_binary_name(project)],
-        cwd=checkout_path,
+        cwd=project.checkout,
         username=project.username,
     )
 
@@ -144,7 +138,7 @@ def _stop_go_site_service(
     result = CommandRunner(options.execution).run(
         ["systemctl", "stop", unit.name], check=ours and not force
     )
-    warnings = _forced_command_warnings(result)
+    warnings = result.forced_warnings()
     if not ours:
         warnings.insert(
             0,
@@ -171,7 +165,7 @@ def _delete_go_site_service(
     warnings = []
     if unit.system_path is None:
         result = runner.run(["systemctl", "disable", "--now", unit.name], check=not force)
-        warnings.extend(_forced_command_warnings(result))
+        warnings.extend(result.forced_warnings())
     else:
         # These commands go by name, so they could hit the service of the system.
         warnings.append(uncovered_unit_warning(unit))
@@ -180,34 +174,33 @@ def _delete_go_site_service(
         unit_path.unlink(missing_ok=True)
         saved_unit_path(unit_path).unlink(missing_ok=True)
     result = runner.run(["systemctl", "daemon-reload"], check=not force)
-    warnings.extend(_forced_command_warnings(result))
+    warnings.extend(result.forced_warnings())
     return unit_path, warnings
 
 
 def create_project(project: DeployProject, options: CommonOptions) -> int:
-    reporter = options.execution.reporter
-    with reporter.step("prepare project for create") if reporter else _noop_context():
+    with options.execution.step("prepare project for create"):
         project = prepare_project_for_create(project)
         fragment: str | None = None
         if isinstance(project, CustomProject) and options.config_file is not None:
             fragment = read_text(options.config_file)
-    with reporter.step("preflight create") if reporter else _noop_context():
+    with options.execution.step("preflight create"):
         clash_warnings = check_new_site(project, options, "create", fragment=fragment)
         if isinstance(project, GoSiteProject):
             ensure_unit_can_be_written(project, options)
         ensure_fresh_source_backed_target(project, options)
-    if isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
+    if isinstance(project, SourceBackedProject):
         # A problem that is there already must not cost an account that has to be removed again.
-        with reporter.step("check apache config") if reporter else _noop_context():
-            with ApacheChange(options, _create_command(project), project.name) as change:
+        with options.execution.step("check apache config"):
+            with ApacheChange(options, _command_for("create", project), project.name) as change:
                 change.check()
     made = MadeByCreate()
     with _telling_what_is_left(project, options, made):
         return _create_checked_project(project, options, fragment, clash_warnings, made)
 
 
-def _create_command(project: DeployProject) -> str:
-    return f"create {project.project_type.removesuffix('_site')} {project.name}"
+def _command_for(action: str, project: DeployProject) -> str:
+    return f"{action} {project.project_type.removesuffix('_site')} {project.name}"
 
 
 @contextmanager
@@ -232,7 +225,7 @@ def _left_by_create(
     Never name what another command has made, or a site that has a record: it may be online.
     """
     if options.execution.mode is not RunMode.LIVE or not isinstance(
-        project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)
+        project, SourceBackedProject
     ):
         return []
     if os.path.lexists(options.project_dir / project.name):
@@ -270,75 +263,61 @@ def _create_checked_project(
     clash_warnings: list[str],
     made: MadeByCreate,
 ) -> int:
-    reporter = options.execution.reporter
-    with reporter.step("provision source-backed project") if reporter else _noop_context():
+    with options.execution.step("provision source-backed project"):
         provision_source_backed_project(project, options, made)
     store = ProjectStore(options.project_dir, context=options.execution)
     fragment_file: Path | None = None
     systemd_unit_file: Path | None = None
     if isinstance(project, GoSiteProject):
-        with reporter.step("build go binary") if reporter else _noop_context():
+        with options.execution.step("build go binary"):
             _build_go_site_binary(project, options)
-        with reporter.step("write go systemd unit") if reporter else _noop_context():
+        with options.execution.step("write go systemd unit"):
             systemd_unit_file = _write_go_site_systemd_unit(project, options)
             made.unit = True
-        with reporter.step("enable and start go service") if reporter else _noop_context():
+        with options.execution.step("enable and start go service"):
             _enable_and_start_go_site_service(project, options)
     with ApacheChange(
         options,
-        _create_command(project),
+        _command_for("create", project),
         project.name,
         fragment=options.config_file if fragment is not None else None,
         left_behind=lambda: _left_by_create(project, options, made),
     ) as change:
         if fragment is not None:
-            with reporter.step("store custom fragment") if reporter else _noop_context():
+            with options.execution.step("store custom fragment"):
                 fragment_file = store.save_fragment(project.name, fragment)
-        with reporter.step("write apache state") if reporter else _noop_context():
+        with options.execution.step("write apache state"):
             written, warnings = write_apache_state(project, options=options, store=store)
             warnings = [*clash_warnings, *warnings]
-        with reporter.step("check apache config") if reporter else _noop_context():
+        with options.execution.step("check apache config"):
             change.check()
-        with reporter.step("restart httpd") if reporter else _noop_context():
+        with options.execution.step("restart httpd"):
             warnings.extend(change.restart())
     site_config = render_site_config(project, fragment_content=store.load_fragment(project.name))
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "apply",
-                    "mode": options.execution.mode.value,
-                    "project": project,
-                    "written": written,
-                    "fragment_file": fragment_file,
-                    "systemd_unit_file": systemd_unit_file,
-                    "apache_site": site_config,
-                    "warnings": warnings,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    for label, path in written.items():
-        print(f"{label}: {path}")
-    if fragment_file is not None:
-        print(f"fragment_file: {fragment_file}")
-    if systemd_unit_file is not None:
-        print(f"systemd_unit_file: {systemd_unit_file}")
-    for warning in warnings:
-        print(f"warning: {warning}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
+    return print_result(
+        options,
+        "apply",
+        {
+            "project": project,
+            "written": written,
+            "fragment_file": fragment_file,
+            "systemd_unit_file": systemd_unit_file,
+            "apache_site": site_config,
+            "warnings": warnings,
+        },
+        [
+            *written.items(),
+            ("fragment_file", fragment_file),
+            ("systemd_unit_file", systemd_unit_file),
+            *warning_lines(warnings),
+        ],
+    )
 
 
 def adopt_project(project: DeployProject, options: CommonOptions) -> int:
-    reporter = options.execution.reporter
-    with reporter.step("prepare project for adopt") if reporter else _noop_context():
+    with options.execution.step("prepare project for adopt"):
         project = prepare_project_for_adopt(project)
-    with reporter.step("preflight adopt") if reporter else _noop_context():
+    with options.execution.step("preflight adopt"):
         clash_warnings = check_new_site(project, options, "adopt")
         ensure_adoptable_source_backed_target(project, options)
         unit_warnings: list[str] = []
@@ -347,49 +326,35 @@ def adopt_project(project: DeployProject, options: CommonOptions) -> int:
             if unit.owner is UnitOwner.NOBODY:
                 unit_warnings.append(missing_unit_warning(project, unit))
     store = ProjectStore(options.project_dir, context=options.execution)
-    command = _create_command(project).replace("create", "adopt", 1)
+    command = _command_for("adopt", project)
     with ApacheChange(options, command, project.name) as change:
-        with reporter.step("write apache state") if reporter else _noop_context():
+        with options.execution.step("write apache state"):
             written, warnings = write_apache_state(project, options=options, store=store)
             warnings = [*clash_warnings, *unit_warnings, *warnings]
-        with reporter.step("check apache config") if reporter else _noop_context():
+        with options.execution.step("check apache config"):
             change.check()
-        with reporter.step("restart httpd") if reporter else _noop_context():
+        with options.execution.step("restart httpd"):
             warnings.extend(change.restart())
     site_config = render_site_config(project, fragment_content=store.load_fragment(project.name))
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "adopt",
-                    "mode": options.execution.mode.value,
-                    "project": project,
-                    "written": written,
-                    "apache_site": site_config,
-                    "warnings": warnings,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    for label, path in written.items():
-        print(f"{label}: {path}")
-    for warning in warnings:
-        print(f"warning: {warning}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
+    return print_result(
+        options,
+        "adopt",
+        {
+            "project": project,
+            "written": written,
+            "apache_site": site_config,
+            "warnings": warnings,
+        },
+        [*written.items(), *warning_lines(warnings)],
+    )
 
 
 def restart_project(name: str, options: CommonOptions, *, confine: bool = False) -> int:
-    reporter = options.execution.reporter
     store = ProjectStore(options.project_dir, context=options.execution)
-    with reporter.step("load project") if reporter else _noop_context():
+    with options.execution.step("load project"):
         project = store.load_with_warning(name)
     if isinstance(project, GoSiteProject):
-        with reporter.step("check go service") if reporter else _noop_context():
+        with options.execution.step("check go service"):
             ensure_unit_can_be_controlled(project, options, "restart")
     # Refuses before anything is written.
     new_limits = plan_confinement(project, options) if confine else None
@@ -400,13 +365,13 @@ def restart_project(name: str, options: CommonOptions, *, confine: bool = False)
         fragment=_stored_fragment(project, store),
         left_behind=lambda: _left_by_confine(new_limits, written),
     ) as change:
-        with reporter.step("write apache state") if reporter else _noop_context():
+        with options.execution.step("write apache state"):
             written, warnings = write_apache_state(project, options=options, store=store)
             warnings = [*existing_clash_warnings(project, options), *warnings]
-        with reporter.step("check apache config") if reporter else _noop_context():
+        with options.execution.step("check apache config"):
             change.check()
         if isinstance(project, GoSiteProject):
-            with reporter.step("restart go service") if reporter else _noop_context():
+            with options.execution.step("restart go service"):
                 if new_limits is not None:
                     unit_files, unit_warnings = confine_service(new_limits, options)
                     written.update(unit_files)
@@ -414,31 +379,14 @@ def restart_project(name: str, options: CommonOptions, *, confine: bool = False)
                 else:
                     runner = CommandRunner(options.execution)
                     runner.run(["systemctl", "restart", go_site_service_unit_name(project)])
-        with reporter.step("restart httpd") if reporter else _noop_context():
+        with options.execution.step("restart httpd"):
             warnings.extend(change.restart())
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "restart",
-                    "mode": options.execution.mode.value,
-                    "project": project,
-                    "written": written,
-                    "warnings": warnings,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    for label, path in written.items():
-        print(f"{label}: {path}")
-    for warning in warnings:
-        print(f"warning: {warning}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
+    return print_result(
+        options,
+        "restart",
+        {"project": project, "written": written, "warnings": warnings},
+        [*written.items(), *warning_lines(warnings)],
+    )
 
 
 def _stored_fragment(project: DeployProject, store: ProjectStore) -> Path | None:
@@ -454,84 +402,48 @@ def _left_by_confine(plan: Confinement | None, written: dict[str, Path]) -> list
 
 
 def start_project(name: str, options: CommonOptions) -> int:
-    reporter = options.execution.reporter
     store = ProjectStore(options.project_dir, context=options.execution)
-    with reporter.step("load project") if reporter else _noop_context():
+    with options.execution.step("load project"):
         project = store.load_with_warning(name)
     if isinstance(project, GoSiteProject):
-        with reporter.step("check go service") if reporter else _noop_context():
+        with options.execution.step("check go service"):
             ensure_unit_can_be_controlled(project, options, "start")
     with ApacheChange(
         options, f"start {name}", name, fragment=_stored_fragment(project, store)
     ) as change:
-        with reporter.step("write apache state") if reporter else _noop_context():
+        with options.execution.step("write apache state"):
             written, warnings = write_apache_state(project, options=options, store=store)
             warnings = [*existing_clash_warnings(project, options), *warnings]
-        with reporter.step("check apache config") if reporter else _noop_context():
+        with options.execution.step("check apache config"):
             change.check()
         if isinstance(project, GoSiteProject):
-            with reporter.step("start go service") if reporter else _noop_context():
+            with options.execution.step("start go service"):
                 runner = CommandRunner(options.execution)
                 runner.run(["systemctl", "start", go_site_service_unit_name(project)])
-        with reporter.step("start httpd") if reporter else _noop_context():
+        with options.execution.step("start httpd"):
             warnings.extend(change.start())
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "start",
-                    "mode": options.execution.mode.value,
-                    "project": project,
-                    "written": written,
-                    "warnings": warnings,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    for label, path in written.items():
-        print(f"{label}: {path}")
-    for warning in warnings:
-        print(f"warning: {warning}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
+    return print_result(
+        options,
+        "start",
+        {"project": project, "written": written, "warnings": warnings},
+        [*written.items(), *warning_lines(warnings)],
+    )
 
 
 def stop_project(name: str, options: CommonOptions) -> int:
-    reporter = options.execution.reporter
     store = ProjectStore(options.project_dir, context=options.execution)
-    with reporter.step("load project") if reporter else _noop_context():
+    with options.execution.step("load project"):
         project = store.load(name)
     if isinstance(project, GoSiteProject):
-        with reporter.step("check go service") if reporter else _noop_context():
+        with options.execution.step("check go service"):
             ensure_unit_can_be_controlled(project, options, "stop")
-    with reporter.step("stop httpd") if reporter else _noop_context():
+    with options.execution.step("stop httpd"):
         stop_httpd(options)
     if isinstance(project, GoSiteProject):
-        with reporter.step("stop go service") if reporter else _noop_context():
+        with options.execution.step("stop go service"):
             runner = CommandRunner(options.execution)
             runner.run(["systemctl", "stop", go_site_service_unit_name(project)])
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "stop",
-                    "mode": options.execution.mode.value,
-                    "project": project,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    print(f"project: {project.name}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
+    return print_result(options, "stop", {"project": project}, [("project", project.name)])
 
 
 @dataclass(frozen=True)
@@ -546,46 +458,34 @@ class DeleteReport:
     tls_file: Path | None = None
 
 
-def _print_delete_report(report: DeleteReport, options: CommonOptions, *, force: bool) -> None:
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "delete",
-                    "mode": options.execution.mode.value,
-                    "force": force,
-                    "project": report.project,
-                    "deleted": {
-                        "project_file": report.project_file,
-                        "fragment_file": report.fragment_file,
-                        "apache_site_file": report.apache_site_file,
-                        "systemd_unit_file": report.systemd_unit_file,
-                        "backup_archive": report.backup_archive,
-                    },
-                    "written": {"apache_tls_file": report.tls_file},
-                    "warnings": report.warnings,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return
-
-    print(f"mode: {options.execution.mode.value}")
-    print(f"force: {force}")
-    for label, path in (
-        ("deleted project_file", report.project_file),
-        ("deleted fragment_file", report.fragment_file),
-        ("deleted apache_site_file", report.apache_site_file),
-        ("deleted systemd_unit_file", report.systemd_unit_file),
-        ("backup_archive", report.backup_archive),
-        ("written apache_tls_file", report.tls_file),
-    ):
-        if path is not None:
-            print(f"{label}: {path}")
-    for warning in report.warnings:
-        print(f"warning: {warning}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
+def _print_delete_report(report: DeleteReport, options: CommonOptions, *, force: bool) -> int:
+    return print_result(
+        options,
+        "delete",
+        {
+            "force": force,
+            "project": report.project,
+            "deleted": {
+                "project_file": report.project_file,
+                "fragment_file": report.fragment_file,
+                "apache_site_file": report.apache_site_file,
+                "systemd_unit_file": report.systemd_unit_file,
+                "backup_archive": report.backup_archive,
+            },
+            "written": {"apache_tls_file": report.tls_file},
+            "warnings": report.warnings,
+        },
+        [
+            ("force", force),
+            ("deleted project_file", report.project_file),
+            ("deleted fragment_file", report.fragment_file),
+            ("deleted apache_site_file", report.apache_site_file),
+            ("deleted systemd_unit_file", report.systemd_unit_file),
+            ("backup_archive", report.backup_archive),
+            ("written apache_tls_file", report.tls_file),
+            *warning_lines(report.warnings),
+        ],
+    )
 
 
 def _delete_invalid_project(
@@ -601,7 +501,6 @@ def _delete_invalid_project(
     Only the Apache site file is removed besides the record, and only if the hostname is valid
     and no other project is served from it. The record's account, home and service are left alone.
     """
-    reporter = options.execution.reporter
     warnings = [
         f"project record {name} is invalid ({error}): its account, home directory and service, "
         "if any, were not touched; check them manually"
@@ -614,19 +513,19 @@ def _delete_invalid_project(
             f"check {options.apache_sites_dir} manually"
         )
     with ApacheChange(
-        options, f"delete {name}", name, force=force,
+        options, f"delete {name}", name, is_delete=True, force=force,
         when_interrupted=lambda: [
             f"The record and the Apache file of project {name} are removed.",
             f"Next step: look after the rest yourself. {warnings[0]}.",
         ],
     ) as change:  # fmt: skip
-        with reporter.step("delete project metadata") if reporter else _noop_context():
+        with options.execution.step("delete project metadata"):
             project_file = store.delete(name)
             fragment_file = store.delete_fragment(name)
             if hostname is not None:
                 site_file, site_warnings = release_site_file(name, hostname, options)
                 warnings.extend(site_warnings)
-        with reporter.step("rewrite tls state") if reporter else _noop_context():
+        with options.execution.step("rewrite tls state"):
             tls_file, tls_warnings = write_tls_state_excluding(
                 options,
                 store,
@@ -634,11 +533,11 @@ def _delete_invalid_project(
                 removed_hostname=hostname if site_file is not None else None,
             )
         warnings.extend(tls_warnings)
-        with reporter.step("check apache config") if reporter else _noop_context():
+        with options.execution.step("check apache config"):
             warnings.extend(change.check())
-        with reporter.step("restart httpd") if reporter else _noop_context():
+        with options.execution.step("restart httpd"):
             warnings.extend(change.restart(wait=False))
-    _print_delete_report(
+    return _print_delete_report(
         DeleteReport(
             warnings=warnings,
             project_file=project_file,
@@ -649,7 +548,6 @@ def _delete_invalid_project(
         options,
         force=force,
     )
-    return 0
 
 
 def _invalid_project_hostname(name: str, store: ProjectStore) -> str | None:
@@ -664,7 +562,7 @@ def _invalid_project_hostname(name: str, store: ProjectStore) -> str | None:
 
 def _kept_account_warning(project: DeployProject, reason: Exception) -> str:
     """Explain what `--force` left behind, and how to finish by hand."""
-    assert isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject))
+    assert isinstance(project, SourceBackedProject)
     return (
         f"{reason}. So the account {project.username} and its home directory were kept, also with "
         "--force. Solve this problem first. "
@@ -753,25 +651,23 @@ def _explaining_interruptions(
 
 
 def delete_project(name: str, options: CommonOptions, *, force: bool = False) -> int:
-    reporter = options.execution.reporter
     check_project_name(name)
     store = ProjectStore(options.project_dir, context=options.execution)
     try:
-        with reporter.step("load project") if reporter else _noop_context():
+        with options.execution.step("load project"):
             project = store.load(name)
     except ProjectNotFoundError:
         if not force:
             raise
-        _print_delete_report(
+        return _print_delete_report(
             DeleteReport(warnings=[f"project already absent: {name}"]), options, force=force
         )
-        return 0
     except ProjectValidationError as exc:
         return _delete_invalid_project(name, exc, store, options, force=force)
     unit = inspect_service_unit(project, options) if isinstance(project, GoSiteProject) else None
     content = site_content(project, options)
     record = (options.project_dir / name).absolute()
-    with reporter.step("plan account removal") if reporter else _noop_context():
+    with options.execution.step("plan account removal"):
         try:
             removal, removal_warnings = plan_account_removal(
                 project, project_sharing_account(project, options), record, options
@@ -798,34 +694,38 @@ def _delete_planned_project(
     *,
     force: bool,
 ) -> int:
-    reporter = options.execution.reporter
     name, removal = project.name, progress.removal
     store = ProjectStore(options.project_dir, context=options.execution)
     warnings: list[str] = []
     # First take the site offline, so that its data no longer changes. All of this can be undone
     # with `deploy restart`.
     change = ApacheChange(
-        options, f"delete {name}", name, force=force, when_interrupted=progress.explain
+        options,
+        f"delete {name}",
+        name,
+        is_delete=True,
+        force=force,
+        when_interrupted=progress.explain,
     )
     with change:
-        with reporter.step("delete apache site file") if reporter else _noop_context():
+        with options.execution.step("delete apache site file"):
             deleted_site_file, site_warnings = release_site_file(
                 name, project.hostname, options, content=content
             )
-        with reporter.step("rewrite tls state") if reporter else _noop_context():
+        with options.execution.step("rewrite tls state"):
             tls_file, tls_warnings = write_tls_state_excluding(
                 options,
                 store,
                 excluded_names={name},
                 removed_hostname=project.hostname if deleted_site_file is not None else None,
             )
-        with reporter.step("check apache config") if reporter else _noop_context():
+        with options.execution.step("check apache config"):
             apache_warnings = change.check()
-        with reporter.step("restart httpd") if reporter else _noop_context():
+        with options.execution.step("restart httpd"):
             apache_warnings += change.restart(wait=False)
         progress.apache_restarted = not change.leave_apache_alone
     progress.offline = True
-    with reporter.step("remove old git safe directories") if reporter else _noop_context():
+    with options.execution.step("remove old git safe directories"):
         safe_directory_warnings = remove_old_safe_directories(project, options, force=force)
     warnings.extend([*site_warnings, *tls_warnings, *apache_warnings, *safe_directory_warnings])
 
@@ -845,11 +745,11 @@ def _delete_planned_project(
     if removal is not None:
         try:
             if unit is not None:
-                with reporter.step("stop go service") if reporter else _noop_context():
+                with options.execution.step("stop go service"):
                     service_warnings += _stop_go_site_service(
                         unit, removal.username, options, force=force
                     )
-            with reporter.step("save account") if reporter else _noop_context():
+            with options.execution.step("save account"):
                 removal = progress.removal = save_account(removal, options)
             backup_archive = progress.archive = removal.archive
         except (BackupError, CommandExecutionError) as exc:
@@ -873,7 +773,7 @@ def _delete_planned_project(
     # From here on, nothing can be undone without the archive.
     if isinstance(project, GoSiteProject) and unit is not None:
         progress.removes_service = True
-        with reporter.step("delete go service") if reporter else _noop_context():
+        with options.execution.step("delete go service"):
             deleted_unit_file, unit_warnings = _delete_go_site_service(
                 project, unit, options, force=force
             )
@@ -881,7 +781,7 @@ def _delete_planned_project(
     warnings.extend(service_warnings)
     if removal is not None:
         progress.removes_account = True
-        with reporter.step("remove account") if reporter else _noop_context():
+        with options.execution.step("remove account"):
             try:
                 warnings.extend(remove_saved_account(removal, options))
             except CommandExecutionError as exc:
@@ -895,10 +795,10 @@ def _delete_planned_project(
                     )
                     raise
                 warnings.append(f"{exc}. To finish, run: userdel -r {removal.username}")
-    with reporter.step("delete project metadata") if reporter else _noop_context():
+    with options.execution.step("delete project metadata"):
         deleted_project_file = store.delete(name)
         deleted_fragment_file = store.delete_fragment(name)
-    _print_delete_report(
+    return _print_delete_report(
         DeleteReport(
             warnings=warnings,
             project=project,
@@ -912,48 +812,45 @@ def _delete_planned_project(
         options,
         force=force,
     )
-    return 0
 
 
 def _warn_about_short_source_path(
-    project: StaticSiteProject | WsgiSiteProject | GoSiteProject, store: ProjectStore
+    project: SourceBackedProject, store: ProjectStore
 ) -> None:
     """Up to 1.0.5, records kept a local source as typed."""
     if project.source_type != "local_git" or project.source.startswith("/"):
         return
-    print(
-        f"warning: the source of project {project.name} is {project.source!r}, which depends on "
+    warn(
+        f"the source of project {project.name} is {project.source!r}, which depends on "
         f"how you run deploy. This update uses {local_git_source(project)}. If that is right, "
-        f"write it as \"source\" into {store.project_dir / project.name}.",
-        file=sys.stderr,
+        f"write it as \"source\" into {store.project_dir / project.name}."
     )
 
 
 def update_project(name: str, options: CommonOptions) -> int:
-    reporter = options.execution.reporter
     store = ProjectStore(options.project_dir, context=options.execution)
-    with reporter.step("load project") if reporter else _noop_context():
+    with options.execution.step("load project"):
         project = store.load_with_warning(name)
     bundle: Path | None = None
-    source_backed = isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject))
+    source_backed = isinstance(project, SourceBackedProject)
     if source_backed:
         bundle = bundle_path_for(project)
         _warn_about_short_source_path(project, store)
     if isinstance(project, GoSiteProject):
-        with reporter.step("check go service") if reporter else _noop_context():
+        with options.execution.step("check go service"):
             ensure_unit_can_be_controlled(project, options, "update")
     for warning in existing_clash_warnings(project, options):
-        print(f"warning: {warning}", file=sys.stderr)
-    with reporter.step("build update plan") if reporter else _noop_context():
+        warn(warning)
+    with options.execution.step("build update plan"):
         plan = build_update_plan(project, bundle=bundle)
     if source_backed:
-        with reporter.step("remove old git safe directories") if reporter else _noop_context():
+        with options.execution.step("remove old git safe directories"):
             remove_old_safe_directories(project, options)
-        with reporter.step("update safety checks") if reporter else _noop_context():
+        with options.execution.step("update safety checks"):
             ensure_update_safe(project, options)
             if bundle is not None:
                 read_source_branch(project, options)
-        with reporter.step("return root-owned files") if reporter else _noop_context():
+        with options.execution.step("return root-owned files"):
             return_old_root_files(project, options)
     commands: list[tuple[str, ...]] = []
     if source_backed and plan.supported and plan.working_tree is not None:
@@ -970,7 +867,7 @@ def update_project(name: str, options: CommonOptions) -> int:
             )
             commands.append(tuple(hide_credentials(part) for part in command))
 
-        with reporter.step("run update commands") if reporter else _noop_context():
+        with options.execution.step("run update commands"):
             with source_bundle(project, bundle, options):
                 for command in plan.pull_commands:
                     run_as_site_user(command, GIT_ENVIRONMENT)
@@ -984,36 +881,25 @@ def update_project(name: str, options: CommonOptions) -> int:
                 # The only command for root. It must not start in a directory of the site.
                 runner.run(list(plan.restart_command))
                 commands.append(plan.restart_command)
-        with reporter.step("normalize static site permissions") if reporter else _noop_context():
+        with options.execution.step("normalize static site permissions"):
             normalize_static_site_permissions(project, options)
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "update",
-                    "mode": options.execution.mode.value,
-                    "project": project,
-                    "supported": plan.supported,
-                    "working_tree": plan.working_tree,
-                    "commands": commands,
-                    "reason": plan.reason,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    print(f"supported: {plan.supported}")
-    if plan.reason is not None:
-        print(f"reason: {plan.reason}")
-    if plan.working_tree is not None:
-        print(f"working_tree: {plan.working_tree}")
-    for command in commands:
-        print("command:", escape_controls(" ".join(command)))
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
+    return print_result(
+        options,
+        "update",
+        {
+            "project": project,
+            "supported": plan.supported,
+            "working_tree": plan.working_tree,
+            "commands": commands,
+            "reason": plan.reason,
+        },
+        [
+            ("supported", plan.supported),
+            ("reason", plan.reason),
+            ("working_tree", plan.working_tree),
+            *(("command", escape_controls(" ".join(command))) for command in commands),
+        ],
+    )
 
 
 def _warn_about_unreadable_logs(paths: list[Path], options: CommonOptions) -> None:
@@ -1034,57 +920,31 @@ def _warn_about_unreadable_logs(paths: list[Path], options: CommonOptions) -> No
 
 
 def logs_project(name: str, options: CommonOptions) -> int:
-    reporter = options.execution.reporter
     store = ProjectStore(options.project_dir, context=options.execution)
-    with reporter.step("load project") if reporter else _noop_context():
+    with options.execution.step("load project"):
         project = store.load(name)
-    with reporter.step("resolve log paths") if reporter else _noop_context():
+    with options.execution.step("resolve log paths"):
         error_log = DeploySettings().paths.apache_log_dir / f"error-{project.hostname}.log"
         access_log = DeploySettings().paths.apache_log_dir / f"access-{project.hostname}.log"
     _warn_about_unreadable_logs([error_log, access_log], options)
     runner = CommandRunner(options.execution)
-    with reporter.step("open logs") if reporter else _noop_context():
+    with options.execution.step("open logs"):
         commands = [["tail", "-F", str(error_log), str(access_log)]]
+        service_unit: str | None = None
         if isinstance(project, GoSiteProject):
-            unit_name = go_site_service_unit_name(project)
-            commands.append(["journalctl", "--no-pager", "-u", unit_name, "-f"])
+            service_unit = go_site_service_unit_name(project)
+            commands.append(["journalctl", "--no-pager", "-u", service_unit, "-f"])
         runner.follow(commands)
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "logs",
-                    "mode": options.execution.mode.value,
-                    "project": project,
-                    "files": {
-                        "error_log": error_log,
-                        "access_log": access_log,
-                    },
-                    "service_unit": (
-                        go_site_service_unit_name(project)
-                        if isinstance(project, GoSiteProject)
-                        else None
-                    ),
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    print(f"error_log: {error_log}")
-    print(f"access_log: {access_log}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
-
-
-class _noop_context:
-    def __enter__(self):
-        return None
-
-    def __exit__(self, exc_type, exc, tb):
-        return False
+    return print_result(
+        options,
+        "logs",
+        {
+            "project": project,
+            "files": {"error_log": error_log, "access_log": access_log},
+            "service_unit": service_unit,
+        },
+        [("error_log", error_log), ("access_log", access_log)],
+    )
 
 
 CERTIFICATE_TERMS = """\
@@ -1097,20 +957,18 @@ If you do not accept it, do not restart Apache."""
 
 def bootstrap_apache(
     mode_all: bool,
-    mode_ip_only: bool,
     options: CommonOptions,
     *,
     look_up_ip: bool,
     additional_ips: list[str],
     admin_email: str | None,
 ) -> int:
-    flag = " --all" if mode_all else " --ip" if mode_ip_only else ""
+    flag = " --all" if mode_all else " --ip" if look_up_ip else ""
     with ApacheChange(options, f"bootstrap-apache{flag}", None) as change:
         result = run_bootstrap(
             settings=DeploySettings(),
             context=options.execution,
             mode_all=mode_all,
-            mode_ip_only=mode_ip_only,
             admin_email=admin_email,
             look_up_ip=look_up_ip,
             additional_ips=additional_ips,
@@ -1118,38 +976,27 @@ def bootstrap_apache(
         )
     # A question here could block a script forever, so this only informs.
     if result.first_run:
-        print(CERTIFICATE_TERMS, file=sys.stderr)
+        say(CERTIFICATE_TERMS, sys.stderr)
     for warning in result.warnings:
-        print(f"warning: {warning}", file=sys.stderr)
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "bootstrap_apache",
-                    "mode": options.execution.mode.value,
-                    "all": mode_all,
-                    "ip_only": mode_ip_only,
-                    "additional_ips": result.additional_ips,
-                    "written": result.written,
-                    "external_ip": result.external_ip,
-                    "admin_email": result.admin_email,
-                    "warnings": result.warnings,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    print(f"bootstrap_all: {mode_all}")
-    print(f"bootstrap_ip_only: {mode_ip_only}")
-    print(f"admin_email: {result.admin_email}")
-    if result.additional_ips:
-        print(f"additional_ips: {', '.join(result.additional_ips)}")
-    if result.external_ip is not None:
-        print(f"external_ip: {result.external_ip}")
-    for label, path in result.written.items():
-        print(f"{label}: {path}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
+        warn(warning)
+    return print_result(
+        options,
+        "bootstrap_apache",
+        {
+            "all": mode_all,
+            "ip_only": result.ip_only,
+            "additional_ips": result.additional_ips,
+            "written": result.written,
+            "external_ip": result.external_ip,
+            "admin_email": result.admin_email,
+            "warnings": result.warnings,
+        },
+        [
+            ("bootstrap_all", mode_all),
+            ("bootstrap_ip_only", result.ip_only),
+            ("admin_email", result.admin_email),
+            ("additional_ips", ", ".join(result.additional_ips) or None),
+            ("external_ip", result.external_ip),
+            *result.written.items(),
+        ],
+    )

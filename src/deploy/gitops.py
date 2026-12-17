@@ -7,8 +7,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import SourceRepositoryError
-from .models import DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
-from .systemd import go_site_service_unit_name
+from .models import (
+    DeployProject,
+    GoSiteProject,
+    SourceBackedProject,
+    WsgiSiteProject,
+)
+from .systemd import go_site_binary_name, go_site_service_unit_name
 
 
 @dataclass(frozen=True)
@@ -38,12 +43,12 @@ def _resolved_source_path(source: str) -> Path:
         ) from exc
 
 
-def local_git_source(project: StaticSiteProject | WsgiSiteProject | GoSiteProject) -> Path:
+def local_git_source(project: SourceBackedProject) -> Path:
     return _resolved_source_path(project.source)
 
 
 def clone_command(
-    project: StaticSiteProject | WsgiSiteProject | GoSiteProject,
+    project: SourceBackedProject,
     checkout_path: Path,
     *,
     bundle: Path | None = None,
@@ -104,26 +109,16 @@ def normalize_runtime_command(command: tuple[str, ...]) -> tuple[str, ...]:
     return command
 
 
-def project_working_tree(project: DeployProject) -> Path | None:
-    if (
-        isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject))
-        and project.home is not None
-    ):
-        return Path(project.home) / project.project_dir
-    return None
-
-
 def build_update_plan(project: DeployProject, *, bundle: Path | None = None) -> UpdatePlan:
     """Plan an update; a local tree is pulled from `bundle` instead of its origin."""
-    if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
+    if not isinstance(project, SourceBackedProject):
         return UpdatePlan(
             supported=False,
             working_tree=None,
             reason="project type has no source-backed update workflow",
         )
 
-    working_tree = project_working_tree(project)
-    if working_tree is None:
+    if project.home is None:
         return UpdatePlan(
             supported=False,
             working_tree=None,
@@ -147,12 +142,12 @@ def build_update_plan(project: DeployProject, *, bundle: Path | None = None) -> 
     if isinstance(project, WsgiSiteProject):
         build_commands = ((resolved_uv_executable(), "sync"),)
     elif isinstance(project, GoSiteProject):
-        build_commands = (("go", "build", "-o", project.binary_name or project.name),)
+        build_commands = (("go", "build", "-o", go_site_binary_name(project)),)
         restart_command = ("systemctl", "restart", go_site_service_unit_name(project))
 
     return UpdatePlan(
         supported=True,
-        working_tree=working_tree,
+        working_tree=project.checkout,
         pull_commands=tuple(pull_commands),
         build_commands=build_commands,
         restart_command=restart_command,

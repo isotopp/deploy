@@ -643,7 +643,11 @@ for a private key, `chmod 700` for the home of a person.
   once and waits for the certificate, at most 90 seconds. Then it reloads Apache. Other commands
   are quicker. See [Certificates Of New Sites](03-site-lifecycle.md#certificates-of-new-sites).
 - **A notice that starts with `ACTION NEEDED`** comes back with every command and at each login
-  until a `deploy` command has restarted Apache. `deploy` keeps it in `/var/lib/deploy`.
+  until its problem is solved. See [The Notice](03-site-lifecycle.md#the-notice). `deploy` keeps it
+  in `/var/lib/deploy`.
+- **Two commands at once** wait for each other, from version 2.0.0 on, for at most 30 minutes. Only
+  `update` of different sites can run at the same time. See
+  [Two Commands At Once](03-site-lifecycle.md#two-commands-at-once).
 - **Files are replaced as a whole**, from version 2.0.0 on. If you made a file of Apache or a
   project record a symbolic link, `deploy` puts a normal file in its place when it writes it. The
   file that the link named stays, but `deploy` no longer changes it.
@@ -750,7 +754,8 @@ for a private key, `chmod 700` for the home of a person.
   standard error to a person, also if the command succeeds: it may repeat a notice. A lost
   connection now gives 129 and SIGTERM gives 143.
 - **`create`, `adopt`, `import` and `restart`** can take up to two minutes, from version 2.0.0 on,
-  if the authority for certificates is slow. Give them enough time. If no certificate comes, they
+  if the authority for certificates is slow. If another command is at work, they first
+  [wait for it](03-site-lifecycle.md#two-commands-at-once), up to 30 minutes. Give them enough time. If no certificate comes, they
   end with status 0 and have the reason in `warnings`.
 - **`bootstrap-apache`** checks the configuration from version 2.0.0 on, and puts the old files back
   if Apache refuses them. `--all` makes the copy `/etc/httpd.bak` as before, but replaces an older

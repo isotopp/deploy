@@ -74,7 +74,6 @@ def test_bootstrap_default_writes_added_files_and_include(tmp_path) -> None:
         settings=settings,
         context=ExecutionContext(mode=RunMode.CONFIGTEST, configtest_prefix=tmp_path / "stage"),
         mode_all=False,
-        mode_ip_only=False,
         admin_email="operator@deploy-tests.arpa",
     )
 
@@ -106,7 +105,6 @@ def test_bootstrap_default_changes_only_the_files_that_operators_install(tmp_pat
         settings=settings,
         context=ExecutionContext(mode=RunMode.CONFIGTEST, configtest_prefix=stage),
         mode_all=False,
-        mode_ip_only=False,
         admin_email="operator@deploy-tests.arpa",
     )
 
@@ -128,7 +126,6 @@ def test_bootstrap_all_logs_rotation_and_writes_managed_files(tmp_path) -> None:
         settings=settings,
         context=ExecutionContext(mode=RunMode.CONFIGTEST, configtest_prefix=tmp_path / "stage"),
         mode_all=True,
-        mode_ip_only=False,
         admin_email="operator@deploy-tests.arpa",
     )
 

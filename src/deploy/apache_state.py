@@ -53,10 +53,6 @@ def write_apache_state(
     )
 
 
-def write_tls_state(options: CommonOptions, store: ProjectStore) -> tuple[Path, list[str]]:
-    return write_tls_state_excluding(options, store, excluded_names=set())
-
-
 def write_tls_state_excluding(
     options: CommonOptions,
     store: ProjectStore,
