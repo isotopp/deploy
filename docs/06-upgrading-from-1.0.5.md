@@ -638,6 +638,10 @@ for a private key, `chmod 700` for the home of a person.
 
   If it does not print `Syntax OK`, correct the file that it names. Until then, most commands
   refuse to work. See [If Apache Refuses A Change](03-site-lifecycle.md#if-apache-refuses-a-change).
+- **A new site has its certificate when the command ends**, from version 2.0.0 on. Before, Apache
+  restarted twice with a pause of five seconds, which was often too short. Now `deploy` restarts
+  once and waits for the certificate, at most 90 seconds. Then it reloads Apache. Other commands
+  are quicker. See [Certificates Of New Sites](03-site-lifecycle.md#certificates-of-new-sites).
 - **A notice that starts with `ACTION NEEDED`** comes back with every command and at each login
   until a `deploy` command has restarted Apache. `deploy` keeps it in `/var/lib/deploy`.
 - **Files are replaced as a whole**, from version 2.0.0 on. If you made a file of Apache or a
@@ -745,6 +749,9 @@ for a private key, `chmod 700` for the home of a person.
   `error.apache` [has the details](02-testing-and-safe-generation.md#errors-for-scripts). Show
   standard error to a person, also if the command succeeds: it may repeat a notice. A lost
   connection now gives 129 and SIGTERM gives 143.
+- **`create`, `adopt`, `import` and `restart`** can take up to two minutes, from version 2.0.0 on,
+  if the authority for certificates is slow. Give them enough time. If no certificate comes, they
+  end with status 0 and have the reason in `warnings`.
 - **`bootstrap-apache`** checks the configuration from version 2.0.0 on, and puts the old files back
   if Apache refuses them. `--all` makes the copy `/etc/httpd.bak` as before, but replaces an older
   copy only when Apache has accepted the new files. It still does not restart Apache. A script

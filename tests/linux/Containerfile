@@ -1,7 +1,8 @@
 FROM registry.fedoraproject.org/fedora:latest
 
 RUN dnf -y -q install \
-        curl git-core httpd logrotate mod_md mod_ssl openssl procps-ng python3-mod_wsgi \
+        curl git-core httpd logrotate mod_md mod_ssl openssl pebble procps-ng \
+        python3-mod_wsgi \
         sudo systemd tar uv \
     && dnf clean all
 

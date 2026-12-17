@@ -680,11 +680,12 @@ def test_restart_in_configtest_regenerates_tls_and_logs_commands(tmp_path, capsy
     cmdlog = (configtest_prefix / "cmdlog.sh").read_text(encoding="utf-8")
     kill_command = "systemctl kill --kill-whom=all --signal=SIGKILL httpd.service"
     restart_command = "systemctl restart httpd.service"
-    assert cmdlog.count(kill_command) == 2
-    assert cmdlog.count(restart_command) == 2
+    assert cmdlog.count(kill_command) == cmdlog.count(restart_command) == 1
     assert cmdlog.index("apachectl configtest") < cmdlog.index(kill_command)
     assert cmdlog.index(kill_command) < cmdlog.index(restart_command)
-    assert cmdlog.rindex(kill_command) < cmdlog.rindex(restart_command)
+    # A comment explains the wait, because the log is a script.
+    wait = cmdlog.index("# deploy itself: if the certificate does not have all names yet, wait")
+    assert cmdlog.index(restart_command) < wait < cmdlog.index("systemctl reload httpd.service")
     staged_tls = configtest_prefix / apache_tls_config.relative_to(apache_tls_config.anchor)
     assert "plik.home.koehntopp.de" in staged_tls.read_text(encoding="utf-8")
 
@@ -720,7 +721,9 @@ def test_verbose_restart_reports_commands_and_summary(tmp_path, capsys) -> None:
     out = capsys.readouterr().out
     assert "verbose: start step write apache state" in out
     assert "verbose: start command systemctl restart httpd.service" in out
-    assert "verbose: start step pause before second restart" in out
+    assert "verbose: start command systemctl reload httpd.service" in out
+    assert "verbose: if the certificate does not have all names yet, wait" in out
+    assert "second restart" not in out
     assert "verbose: done command systemctl --no-pager status httpd.service rc=0 in " in out
     assert "verbose: summary for restart" in out
 
@@ -1059,7 +1062,8 @@ def test_delete_force_in_configtest_reports_force(tmp_path, capsys) -> None:
     out = capsys.readouterr().out
     assert '"force": true' in out
     cmdlog = (configtest_prefix / "cmdlog.sh").read_text(encoding="utf-8")
-    assert cmdlog.count("systemctl kill --kill-whom=all --signal=SIGKILL httpd.service") == 2
+    assert cmdlog.count("systemctl kill --kill-whom=all --signal=SIGKILL httpd.service") == 1
+    assert "systemctl reload" not in cmdlog and "wait for a new one" not in cmdlog
     assert "systemctl restart httpd.service" in cmdlog
     assert "systemctl --no-pager status httpd.service" in cmdlog
     assert "userdel -r keks" in cmdlog

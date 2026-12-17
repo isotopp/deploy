@@ -68,7 +68,8 @@ class Preview:
 
     def service_commands(self) -> list[str]:
         log = (self.stage / "cmdlog.sh").read_text(encoding="utf-8")
-        return [line for line in log.splitlines() if "wiki.service" in line or "reload" in line]
+        words = ("wiki.service", "daemon-reload")
+        return [line for line in log.splitlines() if any(word in line for word in words)]
 
 
 @pytest.fixture
