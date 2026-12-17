@@ -164,6 +164,19 @@ deploy restart wiki
 the application still gets all addresses. If an application needs hidden addresses,
 [allow them](04-site-types.md#hidden-addresses) for this site.
 
+### Log Files
+
+Skip this if you never used `deploy bootstrap-apache --all`. Up to version 1.1.0, that command
+told the program `logrotate` to put old logs of Apache into a directory that did not exist. Then
+`logrotate` does nothing, and the logs grow until the disk is full. Create the directory once:
+
+```sh
+mkdir -p -m 0700 /var/log/httpd/OLD
+```
+
+The logs are then rotated every night and kept for 30 days. To check it, run
+`logrotate --debug /etc/logrotate.d/httpd`. This changes nothing, and must not print `error:`.
+
 ### Sites With Their Own Apache Configuration
 
 This is about Apache configuration that you wrote yourself, in a `custom` project or in a

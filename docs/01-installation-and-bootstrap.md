@@ -169,6 +169,9 @@ Behavior:
 - puts everything back [if Apache refuses the new files](03-site-lifecycle.md#if-apache-refuses-a-change)
 - allows the status page only on the server itself. Add `--ip` or `--additional-ip` to
   [allow other computers](#status-page). Without `--ip`, it needs no outside service.
+- lets the program `logrotate` move old logs to `/var/log/httpd/OLD` every night and keep them for
+  30 days. Servers that used `--all` with version 1.1.0 or earlier
+  [need one more command](06-upgrading-from-1.0.5.md#log-files).
 
 Example:
 

@@ -178,6 +178,7 @@ HTTPD_LOGROTATE_CONTENT = """# Note that logs are not compressed unless "compres
     dateext
     delaycompress
     missingok
+    createolddir 0700 root root
     olddir /var/log/httpd/OLD
     rotate 30
     sharedscripts
