@@ -1,6 +1,7 @@
 # Tickets: security review
 
-Status: **approved** as a whole set on 2026-12-17. Derived from the approved
+Status: **approved** as a whole set on 2026-12-17; T-18
+retired by the operator the same day. Derived from the approved
 [user stories](user-stories.md) and the [security review](security-review.md).
 
 - Integration branch: `claude/security-review-deploy-helper-5f461f`
@@ -25,7 +26,6 @@ flowchart TB
   T15["T-15: Check configuration before going live"]
   T16["T-16: Use the operator's email address"]
   T17["T-17: Restrict the server status page"]
-  T18["T-18: Give each site its own certificate"]
   T19["T-19: Confine Go services"]
   T20["T-20: Explain errors plainly"]
   T21["T-21: Write the safety guide and finish the docs"]
@@ -48,7 +48,6 @@ flowchart TB
   T05 --> T12
   T02 --> T16
   T02 --> T17
-  T05 --> T18
   T01 --> T19
   T12 --> T19
   T09 --> T21
@@ -60,7 +59,6 @@ flowchart TB
   T15 --> T21
   T16 --> T21
   T17 --> T21
-  T18 --> T21
   T19 --> T21
   T20 --> T21
 
@@ -69,7 +67,7 @@ flowchart TB
   classDef todo fill:#cf222e,stroke:#82071e,color:#ffffff,stroke-width:2px,stroke-dasharray:6 4
   class T01,T05,T06 done
   class T02,T03,T07 inflight
-  class T04,T08,T09,T10,T11,T12,T13,T14,T15,T16,T17,T18,T19,T20,T21 todo
+  class T04,T08,T09,T10,T11,T12,T13,T14,T15,T16,T17,T19,T20,T21 todo
 ```
 
 🟢 done · 🔶 in flight · 🟥 not done
@@ -93,10 +91,9 @@ flowchart TB
 | 🟥 [T-15: Check configuration before going live](#t-15) | none | |
 | 🟥 [T-16: Use the operator's email address](#t-16) | [T-02](#t-02) | |
 | 🟥 [T-17: Restrict the server status page](#t-17) | [T-02](#t-02) | |
-| 🟥 [T-18: Give each site its own certificate](#t-18) | [T-05](#t-05) | |
 | 🟥 [T-19: Confine Go services](#t-19) | [T-01](#t-01), [T-12](#t-12) | |
 | 🟥 [T-20: Explain errors plainly](#t-20) | none | |
-| 🟥 [T-21: Write the safety guide and finish the docs](#t-21) | [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-18](#t-18), [T-19](#t-19), [T-20](#t-20) | |
+| 🟥 [T-21: Write the safety guide and finish the docs](#t-21) | [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20) | |
 
 ## Shared requirements
 
@@ -376,17 +373,11 @@ Visitors and neighbours cannot read server internals.
 
 <a id="t-18"></a>
 
-### T-18: Give each site its own certificate
+### T-18: retired
 
-Stories: US-07. Prerequisites: [T-05](#t-05).
-
-One wrong hostname cannot block renewal for the others.
-
-- `ssldomain.conf` has one `MDomain` line per hostname, including the server's own name.
-- Hand-written sites keep their certificates. File names that are not valid hostnames are skipped with a warning.
-- Upgrade notes explain the one-time reissue and Let's Encrypt limits.
-
-**Evidence:** Rendering tests, and `httpd -t` with `mod_md` in the container. Real issuance needs a public host and is left for the operator.
+Was "Give each site its own certificate". The operator dropped it on 2026-12-17:
+mail servers may use the shared certificate, and would lose their names from it.
+`ssldomain.conf` keeps its single `MDomain` line. The ID is not reused.
 
 <a id="t-19"></a>
 
@@ -420,7 +411,7 @@ A beginner sees what is wrong and what to do.
 
 ### T-21: Write the safety guide and finish the docs
 
-Stories: US-09. Prerequisites: [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-18](#t-18), [T-19](#t-19), [T-20](#t-20).
+Stories: US-09. Prerequisites: [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20).
 
 The documentation teaches the safe way and matches the tool.
 
@@ -431,11 +422,18 @@ The documentation teaches the safe way and matches the tool.
 
 **Evidence:** Every documented command is accepted by the parser; links are checked; the guide is reviewed against each criterion.
 
+## Open questions
+
+- Should T-15 also restore the previous files when Apache fails to *start*? The
+  maintainers of one server report, from the `mod_md` source, that overlapping
+  `MDomain` names are found only then and that `httpd -t` accepts them. Proposed:
+  yes, with a container test. Needs the operator's approval before T-15 starts.
+
 ## Notes
 
 - T-13 archives the whole home, including tracked files. That makes larger
   backups than the story needs, but cannot miss anything.
 - `SymLinksIfOwnerMatch` breaks sites that link to files owned by another user.
   T-09 mentions this in the upgrade notes.
-- T-18 and T-19 have steps that only a real server can confirm. They will be
-  listed in `demo.md` as awaiting operator verification.
+- T-19 has steps that only a real server can confirm. They will be listed in
+  `demo.md` as awaiting operator verification.

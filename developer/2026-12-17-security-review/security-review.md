@@ -257,7 +257,9 @@ block renewal for every site. The certificate also tells every visitor which
 other sites the server hosts. Names are taken from any `*.conf` file name in the
 site directory.
 
-**Fix:** write one `MDomain` per site.
+**Accepted risk** (operator, 2026-12-17). Mail servers on the same host may use
+the shared certificate and need its names. Splitting it would break them at the
+next renewal.
 
 ### SR-18 to SR-22
 

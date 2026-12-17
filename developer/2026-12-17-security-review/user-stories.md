@@ -128,14 +128,14 @@ files match their previous contents, for `create`, `adopt`, `import`, `restart`,
 ### US-07: The server is set up in my name
 
 As an operator, I want the shared configuration to be private and to use my
-details, so that warnings reach me. Covers SR-15, SR-16, SR-17.
+details, so that warnings reach me. Covers SR-15, SR-16.
 
 - Bootstrap requires the operator's email address, remembers it, and states that
   certificates are requested under the authority's terms.
 - The author's address appears nowhere in generated configuration.
 - `/server-status` is limited to localhost unless addresses are added;
   `/server-info` is gone. All addresses are validated.
-- Each site has its own certificate, so one bad hostname affects only itself.
+- The certificate configuration keeps the format that 1.0.5 writes.
 
 Acceptance tests: rendered configuration for a fresh and an upgraded server; a
 malformed IP lookup response is refused.
@@ -176,8 +176,9 @@ US-03, then US-04 to US-06, then US-07 to US-09.
 
 1. Directory listings are off for existing sites too. A per-site
    `--directory-listing` option turns them on.
-2. Each site gets its own certificate. Upgrading requests new certificates for
-   all sites once.
+2. All sites keep sharing one certificate, with the server's own name first.
+   This replaces the earlier decision to split it: other services on the server,
+   such as mail, may depend on the shared certificate.
 3. `/server-status` is limited to localhost by default. `--ip` and
    `--additional-ip` keep working; the `192.168.0.0/16` default goes.
 4. Tests that need Linux run in a Podman container, as an optional group.
