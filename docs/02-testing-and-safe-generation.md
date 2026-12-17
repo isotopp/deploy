@@ -40,6 +40,9 @@ Lines that start with `# deploy itself:` describe steps without an external comm
 `<current branch of ...>` and `<updater named in ..., if any>` stand for values that only
 a real run reads.
 
+`delete` shows the name of the backup for the time of the preview. A real run has its own time,
+so two previews differ in this name.
+
 `<hidden>` stands for a password or token in an address, also in the copy of a project record.
 In `cmdlog.sh`, a comment comes before each command that does not work for this reason.
 

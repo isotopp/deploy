@@ -52,6 +52,10 @@ class ServiceUnitError(DeployError):
     """Raised when a systemd unit does not belong to the site that names it."""
 
 
+class BackupError(DeployError):
+    """Raised when the data of a site cannot be saved before it is removed."""
+
+
 class UpdatePreflightError(DeployError):
     """Raised when an update operation requires manual inspection/intervention."""
 

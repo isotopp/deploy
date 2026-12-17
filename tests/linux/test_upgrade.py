@@ -288,9 +288,29 @@ def test_documented_corrections_keep_a_refused_site(
     domains = Path("/etc/httpd/conf.d/ssldomain.conf").read_text(encoding="utf-8")
     assert "www.example.net" in domains and "my_site" not in domains
     deleted = deploy_cli("delete", "blog")
-    Path("/home/blog.tgz").unlink()
     assert deleted.returncode == 0, deleted.stderr
     assert not Path("/home/blog").exists()
+
+
+def test_documented_commands_hide_old_backups(old_deploy_cli, guide, source_repository) -> None:
+    source = source_repository({"index.html": "one\n"})
+    for command in (
+        ["create", "static", "blog", "--hostname", "www.example.net", "--source-type", "local_git",
+         "--source", str(source.path), "--username", "blog"],
+        ["delete", "blog"],
+    ):  # fmt: skip
+        result = old_deploy_cli(*command)
+        assert result.returncode == 0, result.stderr
+    assert guide.succeed("ls -l /home/*.tgz").startswith("-rw-r--r--")
+
+    guide.succeed("install -d -m 0700 /var/backups/deploy")
+    guide.succeed("chmod 600 /home/*.tgz")
+    guide.succeed("mv -n /home/*.tgz /var/backups/deploy/")
+
+    moved = Path("/var/backups/deploy/blog.tgz")
+    assert moved.stat().st_mode & 0o777 == 0o600
+    assert moved.parent.stat().st_mode & 0o777 == 0o700
+    assert guide.follow("ls -l /home/*.tgz").returncode != 0
 
 
 def test_documented_checks_find_and_repair_opened_system_files(guide) -> None:

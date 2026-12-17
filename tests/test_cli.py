@@ -1,5 +1,6 @@
 import json
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 
 from deploy.cli import main
@@ -581,7 +582,12 @@ def test_delete_unmanaged_source_backed_project_warns_instead_of_userdel(tmp_pat
 
     assert exit_code == 0
     out = capsys.readouterr().out
-    assert "refusing to delete unmanaged user kris-web" in out
+    [warning] = [text for text in json.loads(out)["warnings"] if "refusing" in text]
+    assert "refusing to delete unmanaged user kris-web" in warning
+    commands = [line[2:] for line in warning.splitlines() if line.startswith("  ")]
+    documented = Path(__file__).parents[1] / "docs/05-adopting-legacy-sites.md"
+    assert "\n".join(["```sh", *commands, "```"]) in documented.read_text(encoding="utf-8")
+    assert commands[-1] == "userdel -r kris-web"
     cmdlog = (configtest_prefix / "cmdlog.sh").read_text(encoding="utf-8")
     assert "userdel -r kris-web" not in cmdlog
 
@@ -981,12 +987,44 @@ def test_delete_source_backed_in_configtest_logs_backup_and_userdel(tmp_path, ca
     )
 
     assert exit_code == 0
-    out = capsys.readouterr().out
-    assert '"backup_archive": "/home/keks.tgz"' in out
-    cmdlog = (configtest_prefix / "cmdlog.sh").read_text(encoding="utf-8")
-    assert "rm -f /home/keks.tgz" in cmdlog
-    assert "tar --exclude /home/keks/checkout -czf /home/keks.tgz /home/keks" in cmdlog
-    assert "userdel -r keks" in cmdlog
+    archive = json.loads(capsys.readouterr().out)["deleted"]["backup_archive"]
+    assert re.fullmatch(
+        r"/var/backups/deploy/keks-\d{4}-\d\d-\d\dT\d{6}Z\.tar\.gz", archive
+    )
+    lines = (configtest_prefix / "cmdlog.sh").read_text(encoding="utf-8").splitlines()
+    commands = [line for line in lines if line.startswith(("tar", "gzip", "userdel", "rm"))]
+    assert commands == [
+        "tar -C / --sparse -czf - -- home/keks "
+        f"{str(project_dir)[1:]}/keks > {archive}.partial",
+        f"gzip --test {archive}.partial",
+        "userdel -r keks",
+    ]
+
+
+def test_sr09_previews_name_the_archive_for_the_time_of_the_run(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        "deploy.backups.utc_now", lambda: datetime(2026, 12, 17, 10, 15, 2, tzinfo=UTC)
+    )
+    project_dir = tmp_path / "projects"
+    project_dir.mkdir()
+    (project_dir / "keks").write_text(
+        '{"type":"static_site","project":"keks","hostname":"keks.example.net",'
+        '"source_type":"git","source":"https://git.example.net/keks","username":"keks",'
+        '"project_dir":"checkout","home":"/home/keks","managed_user":true}',
+        encoding="utf-8",
+    )
+    before = sorted(tmp_path.rglob("*"))
+
+    for _ in range(2):
+        assert main(["--dry-run", "--project-dir", str(project_dir), "delete", "keks"]) == 0
+        assert (
+            "backup_archive: /var/backups/deploy/keks-2026-12-17T101502Z.tar.gz\n"
+            in capsys.readouterr().out
+        )
+
+    assert sorted(tmp_path.rglob("*")) == before
 
 
 def test_delete_force_in_configtest_reports_force(tmp_path, capsys) -> None:

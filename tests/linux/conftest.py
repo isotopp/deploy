@@ -25,6 +25,7 @@ SYSTEM_PATHS = (
     Path("/etc/systemd/system"),
     Path("/etc/logrotate.d"),
     Path("/root/.gitconfig"),
+    Path("/var/backups"),
     Path("/var/www"),
     Path("/var/lib/httpd"),
 )

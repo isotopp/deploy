@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import sys
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from .apache import render_site_config
 from .apache_bootstrap import run_bootstrap
 from .apache_state import write_apache_state, write_tls_state_excluding
+from .backups import manual_removal_advice
 from .clashes import (
     check_new_site,
     existing_clash_warnings,
@@ -18,6 +19,7 @@ from .clashes import (
 from .command_common import CommonOptions, prepare_project_for_adopt, prepare_project_for_create
 from .credentials import hide_credentials
 from .errors import (
+    BackupError,
     CommandExecutionError,
     ProjectNotFoundError,
     ProjectValidationError,
@@ -45,15 +47,18 @@ from .service_units import (
 from .settings import DeploySettings
 from .source_backed import (
     GIT_ENVIRONMENT,
+    account_paths,
     ensure_adoptable_source_backed_target,
     ensure_fresh_source_backed_target,
     ensure_update_safe,
     normalize_static_site_permissions,
+    plan_account_removal,
     provision_source_backed_project,
-    purge_source_backed_project,
     read_updater,
     remove_old_safe_directories,
+    remove_saved_account,
     return_old_root_files,
+    save_account,
 )
 from .source_bundle import bundle_path_for, read_source_branch, source_bundle
 from .systemd import (
@@ -145,6 +150,28 @@ def _enable_and_start_go_site_service(project: GoSiteProject, options: CommonOpt
     runner.run(["systemctl", "enable", "--now", go_site_service_unit_name(project)])
 
 
+def _stop_go_site_service(
+    unit: ServiceUnit, username: str, options: CommonOptions, *, force: bool
+) -> list[str]:
+    """Stop a service that runs as `username`, whose account is about to be saved and removed."""
+    if unit.system_path is not None:
+        return []
+    ours = unit.owner is UnitOwner.PROJECT
+    if not ours and (unit.owner is not UnitOwner.OPERATOR or unit.user != username):
+        return []
+    result = CommandRunner(options.execution).run(
+        ["systemctl", "stop", unit.name], check=ours and not force
+    )
+    warnings = _forced_command_warnings(result)
+    if not ours:
+        warnings.insert(
+            0,
+            f"{unit.name} was only stopped, because it runs as {username}, "
+            "the account of this site",
+        )
+    return warnings
+
+
 def _delete_go_site_service(
     project: GoSiteProject,
     unit: ServiceUnit,
@@ -157,20 +184,7 @@ def _delete_go_site_service(
     if unit.owner is UnitOwner.NOBODY:
         return None, [f"{unit.name} was not found on this machine, so there was nothing to remove"]
     if unit.owner is not UnitOwner.PROJECT:
-        warnings = [unit_left_alone_warning(project, unit)]
-        if (
-            unit.owner is UnitOwner.OPERATOR
-            and project.managed_user
-            and unit.user == project.username
-        ):
-            # Its account is about to be removed, which fails while the service runs.
-            result = runner.run(["systemctl", "stop", unit.name], check=False)
-            warnings.append(
-                f"{unit.name} was only stopped, because it runs as {project.username}, "
-                "the account of this site"
-            )
-            warnings.extend(_forced_command_warnings(result))
-        return None, warnings
+        return None, [unit_left_alone_warning(project, unit)]
 
     warnings = []
     if unit.system_path is None:
@@ -542,15 +556,14 @@ def _invalid_project_hostname(name: str, store: ProjectStore) -> str | None:
     return hostname
 
 
-def _purge_account(
-    project: DeployProject, other_user: str | None, options: CommonOptions, *, force: bool = False
-) -> tuple[Path | None, list[str]]:
-    if other_user is not None:
-        return None, [
-            f"the account and home directory of {project.name} were left alone, because project "
-            f"{other_user} uses them too"
-        ]
-    return purge_source_backed_project(project, options, force=force)
+def _kept_account_warning(project: DeployProject, reason: Exception) -> str:
+    """Explain what `--force` left behind, and how to finish by hand."""
+    assert isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject))
+    return (
+        f"{reason}. So the account {project.username} and its home directory were kept, also with "
+        "--force. Solve this problem first. "
+        f"{manual_removal_advice(project.username, account_paths(project))}"
+    )
 
 
 def delete_project(name: str, options: CommonOptions, *, force: bool = False) -> int:
@@ -569,59 +582,98 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
         return 0
     except ProjectValidationError as exc:
         return _delete_invalid_project(name, exc, store, options, force=force)
-    # While the record is still there: it helps to recognize the unit.
     unit = inspect_service_unit(project, options) if isinstance(project, GoSiteProject) else None
     content = site_content(project, options)
-    account_user = project_sharing_account(project, options)
-    # First, so that the project can still be found by name if this fails.
+    record = (options.project_dir / name).absolute()
+    warnings: list[str] = []
+    with reporter.step("plan account removal") if reporter else _noop_context():
+        try:
+            removal, removal_warnings = plan_account_removal(
+                project, project_sharing_account(project, options), record, options
+            )
+        except BackupError as exc:
+            if not force:
+                raise BackupError(f"cannot delete {name}: {exc}. Nothing was changed.") from exc
+            removal, removal_warnings = None, [_kept_account_warning(project, exc)]
+
+    # First take the site offline, so that its data no longer changes. All of this can be undone
+    # with `deploy restart`.
     with reporter.step("remove old git safe directories") if reporter else _noop_context():
         safe_directory_warnings = remove_old_safe_directories(project, options, force=force)
-    with reporter.step("delete project metadata") if reporter else _noop_context():
-        deleted_project_file = store.delete(name)
-        deleted_fragment_file = store.delete_fragment(name)
-    deleted_systemd_unit_file: Path | None = None
     with reporter.step("delete apache site file") if reporter else _noop_context():
         deleted_site_file, site_warnings = release_site_file(
             name, project.hostname, options, content=content
         )
     with reporter.step("rewrite tls state") if reporter else _noop_context():
-        tls_file, warnings = write_tls_state_excluding(
+        tls_file, tls_warnings = write_tls_state_excluding(
             options,
             store,
             excluded_names={name},
             removed_hostname=project.hostname if deleted_site_file is not None else None,
         )
-        warnings = [*site_warnings, *warnings]
-        warnings.extend(safe_directory_warnings)
+    warnings.extend([*site_warnings, *tls_warnings, *safe_directory_warnings])
+    with reporter.step("restart httpd") if reporter else _noop_context():
+        warnings.extend(restart_httpd(options, force=force))
+
+    # Then save the data. Nothing is lost up to here, and the record stays until the end, so
+    # that a failed `delete` can be repeated.
+    deleted_unit_file: Path | None = None
     service_warnings: list[str] = []
+    if unit is not None and unit.system_path is not None:
+        # The unit must go first, because systemctl could reach the service that it hides.
+        assert isinstance(project, GoSiteProject)
+        deleted_unit_file, service_warnings = _delete_go_site_service(
+            project, unit, options, force=force
+        )
+        unit = None
+    backup_archive: Path | None = None
+    if removal is not None:
+        try:
+            if unit is not None:
+                with reporter.step("stop go service") if reporter else _noop_context():
+                    service_warnings += _stop_go_site_service(
+                        unit, removal.username, options, force=force
+                    )
+            with reporter.step("save account") if reporter else _noop_context():
+                save_account(removal, options)
+            backup_archive = removal.archive
+        except (BackupError, CommandExecutionError) as exc:
+            if not force:
+                problem = "; ".join([str(exc), *service_warnings])
+                raise BackupError(
+                    f"{problem}. The account {removal.username}, its home directory and the "
+                    f"project record were kept, but the site is offline. Solve the problem, then "
+                    f"run 'deploy delete {name}' again, or 'deploy restart {name}' to bring the "
+                    "site back."
+                ) from exc
+            removal_warnings = [_kept_account_warning(project, exc)]
+            removal = None
+    warnings.extend(removal_warnings)
+
+    # From here on, nothing can be undone without the archive.
     if isinstance(project, GoSiteProject) and unit is not None:
         with reporter.step("delete go service") if reporter else _noop_context():
-            # Only an account that is about to be removed needs a service of the operator stopped.
-            deleted_systemd_unit_file, service_warnings = _delete_go_site_service(
-                replace(project, managed_user=project.managed_user and account_user is None),
-                unit,
-                options,
-                force=force,
+            deleted_unit_file, unit_warnings = _delete_go_site_service(
+                project, unit, options, force=force
             )
-        warnings.extend(service_warnings)
-    if force:
-        with reporter.step("forced restart httpd") if reporter else _noop_context():
-            warnings.extend(restart_httpd(options, force=True))
-        with reporter.step("forced purge source-backed project") if reporter else _noop_context():
-            backup_archive, purge_warnings = _purge_account(
-                project, account_user, options, force=True
-            )
-            warnings.extend(purge_warnings)
-    else:
-        with reporter.step("restart httpd") if reporter else _noop_context():
-            restart_httpd(options)
-        with reporter.step("purge source-backed project") if reporter else _noop_context():
+        service_warnings += unit_warnings
+    warnings.extend(service_warnings)
+    if removal is not None:
+        with reporter.step("remove account") if reporter else _noop_context():
             try:
-                backup_archive, purge_warnings = _purge_account(project, account_user, options)
+                warnings.extend(remove_saved_account(removal, options))
             except CommandExecutionError as exc:
-                # A service that is still running can be the cause.
-                raise CommandExecutionError("; ".join([str(exc), *service_warnings])) from exc
-            warnings.extend(purge_warnings)
+                if not force:
+                    # A service that is still running can be the cause.
+                    problem = "; ".join([str(exc), *service_warnings])
+                    raise CommandExecutionError(
+                        f"{problem}. The project record was kept. Solve the problem, then run "
+                        f"'deploy delete {name}' again, which makes another backup."
+                    ) from exc
+                warnings.append(f"{exc}. To finish, run: userdel -r {removal.username}")
+    with reporter.step("delete project metadata") if reporter else _noop_context():
+        deleted_project_file = store.delete(name)
+        deleted_fragment_file = store.delete_fragment(name)
     _print_delete_report(
         DeleteReport(
             warnings=warnings,
@@ -629,7 +681,7 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
             project_file=deleted_project_file,
             fragment_file=deleted_fragment_file,
             apache_site_file=deleted_site_file,
-            systemd_unit_file=deleted_systemd_unit_file,
+            systemd_unit_file=deleted_unit_file,
             backup_archive=backup_archive,
             tls_file=tls_file,
         ),

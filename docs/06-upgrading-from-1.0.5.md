@@ -214,6 +214,29 @@ For a new site, do not put a token into the address at all. Version 2.0.0 refuse
 `create`, `adopt` and `import`. [Private Repositories](04-site-types.md#private-repositories)
 shows what to do instead.
 
+### Old Backups Of Deleted Sites
+
+Before version 2.0.0, `deploy delete` saved the home directory of a site as `/home/<user>.tgz`.
+Usually every user of the server could read this file, with the passwords and SSH keys in it.
+**It does not contain the checkout.** This lists the files:
+
+```sh
+ls -l /home/*.tgz
+```
+
+If `ls` finds nothing, there is nothing to do. A site with a home elsewhere, such as
+`/srv/blog`, has its file beside that home, such as `/srv/blog.tgz`. Move the files to a place
+that only root can open:
+
+```sh
+install -d -m 0700 /var/backups/deploy
+chmod 600 /home/*.tgz
+mv -n /home/*.tgz /var/backups/deploy/
+```
+
+If the list showed `-rw-r--r--` and other people have accounts on the server, or a site was
+broken into, replace the secrets in these files too. Remove the files that you no longer need.
+
 ## Step 4: Correct Refused Records
 
 The new version checks every project record and refuses some that 1.0.5 accepted. Their
@@ -573,6 +596,10 @@ for a private key, `chmod 700` for the home of a person.
 - **New `go` sites have limits**, from version 2.0.0 on. An application that writes outside its
   home or uses `sudo` does not work without changes. See
   [Limits Of Go Services](04-site-types.md#limits-of-go-services).
+- **`delete` makes better backups**, from version 2.0.0 on: in `/var/backups/deploy`, for root
+  only, with the checkout, and never in place of an older one. It takes the site offline first.
+  If the backup fails, the account and its home stay, even with `--force`. See
+  [Delete](03-site-lifecycle.md#delete).
 - **Names in use are refused.** `create` no longer replaces a project of the same name, and
   `create`, `adopt` and `import` refuse a host name or port of another site. This includes
   Apache files that you wrote by hand. If two of your sites share a host name already, they
@@ -627,6 +654,10 @@ for a private key, `chmod 700` for the home of a person.
 
 - **`create go`** writes `deploy-<name>.service`. Scripts that use `<name>.service` need the
   new name, or `--service-name <name>`. It does not check that the service keeps running.
+- **Backups of `delete`**, from version 2.0.0, have a new place and a name with the time. Read
+  `backup_archive` in the JSON output. `delete` now fails with exit status 1 if the backup is not
+  possible or a program of the site's user still runs. With `--force` it ends with status 0, but
+  `backup_archive` is `null` and `warnings` has the reason.
 - **`delete` of a `go` site** succeeds if it leaves a service alone or finds none.
   `systemd_unit_file` in its JSON output is `null` then, and `warnings` has the reason.
 - **Refused values:** commands that 1.0.5 accepted can now fail with exit status 1, before
