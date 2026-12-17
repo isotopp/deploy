@@ -92,9 +92,7 @@ flowchart TB
   classDef done fill:#2da44e,stroke:#116329,color:#ffffff,stroke-width:1px
   classDef inflight fill:#f5b942,stroke:#7d4e00,color:#000000,stroke-width:4px
   classDef todo fill:#cf222e,stroke:#82071e,color:#ffffff,stroke-width:2px,stroke-dasharray:6 4
-  class T01,T02,T03,T04,T05,T06,T07,T08,T09,T10,T11,T12,T13,T14,T15,T16,T17,T19,T20,T22,T23,T24,T25,T27,T28 done
-  class T26,T29 inflight
-  class T21 todo
+  class T01,T02,T03,T04,T05,T06,T07,T08,T09,T10,T11,T12,T13,T14,T15,T16,T17,T19,T20,T21,T22,T23,T24,T25,T26,T27,T28,T29 done
 ```
 
 🟢 done · 🔶 in flight · 🟥 not done
@@ -120,15 +118,15 @@ flowchart TB
 | 🟢 [T-17: Restrict the server status page](#t-17) | [T-02](#t-02) | `55da19c` |
 | 🟢 [T-19: Confine Go services](#t-19) | [T-01](#t-01), [T-12](#t-12) | `1505fcd` |
 | 🟢 [T-20: Explain errors plainly](#t-20) | none | `52fcda7` |
-| 🟥 [T-21: Write the safety guide and finish the docs](#t-21) | [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20), [T-24](#t-24), [T-25](#t-25), [T-27](#t-27), [T-28](#t-28) | |
+| 🟢 [T-21: Write the safety guide and finish the docs](#t-21) | [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20), [T-24](#t-24), [T-25](#t-25), [T-27](#t-27), [T-28](#t-28) | `956bc8e` |
 | 🟢 [T-22: Refuse system accounts in adopt](#t-22) | [T-07](#t-07) | `b074023` |
 | 🟢 [T-23: Store full paths of local sources](#t-23) | [T-03](#t-03), [T-05](#t-05) | `88e8e77` |
 | 🟢 [T-24: Refuse dotfiles everywhere](#t-24) | [T-02](#t-02), [T-08](#t-08) | `2f23818` |
 | 🟢 [T-25: Wait for the certificate](#t-25) | [T-15](#t-15) | `5c7c11e` |
-| 🔶 [T-26: Write a changelog](#t-26) | [T-15](#t-15), [T-25](#t-25) | |
+| 🟢 [T-26: Write a changelog](#t-26) | [T-15](#t-15), [T-25](#t-25) | `3236c5c` |
 | 🟢 [T-27: Fix the review findings about sites](#t-27) | none | `9d653a8` |
 | 🟢 [T-28: Fix the review findings about commands](#t-28) | [T-25](#t-25), [T-27](#t-27) | `49e9110` |
-| 🔶 [T-29: Fix the findings of the second review](#t-29) | [T-28](#t-28) | |
+| 🟢 [T-29: Fix the findings of the second review](#t-29) | [T-28](#t-28) | `24ef8ea` |
 
 ## Shared requirements
 

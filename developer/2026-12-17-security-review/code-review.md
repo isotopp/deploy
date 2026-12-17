@@ -8,7 +8,7 @@ T-15 (`fa5ae41`). A second pass covers T-25, T-27 and T-28.
 | # | Finding | Kind | Resolution |
 |---|---|---|---|
 | ST-01 | `ty check` fails with 7 errors in the laboratory of the double restart. | Violation | fixed in T-25, which removed the laboratory |
-| ST-02 | `AGENTS.md` does not list `Define allow-dotfiles-<hostname>` and `Define refuse-dotfiles-<hostname>`. | Violation | open: part of T-21 |
+| ST-02 | `AGENTS.md` does not list `Define allow-dotfiles-<hostname>` and `Define refuse-dotfiles-<hostname>`. | Violation | fixed in T-21 |
 | ST-03 | Nothing calls `existing_ssldomain_hostnames`, `merge_hostnames`, `write_tls_state` and `project_type_to_command_name`, or reads `CommonOptions.verbose`. All are older than the epic. | Dead code | fixed in T-28 |
 | ST-04 | `ApacheService.is_running()` returns `"up"`, `"down"` or `"unknown"`, so it is always true as a condition. `Incident.sites` has the same value but describes Apache. | Judgement | fixed in T-28 |
 | ST-05 | The output of results, text and JSON, is written out in each command. | Judgement | fixed in T-28 |
