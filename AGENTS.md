@@ -31,8 +31,23 @@
 - Confirmed generated forms:
   - `Use StaticVHost <hostname> <appdir>`, after `Define listing-<hostname>` if the record has `directory_listing: true`
   - Static and wsgi files first have `Define check-links-<hostname> <directory>`: the first directory on the way to the checkout that others than root can change
+  - `Define refuse-dotfiles-<hostname>` before the macro of a `go` site, and `Define allow-dotfiles-<hostname>` before `PyApp`, depending on `allow_dotfiles`
   - `Use ProxyVHost <hostname> <port>` for local HTTP upstreams and `go` sites
   - `Use ProxyHttpVHost <hostname> <upstream>` and `Use ProxyHttpsVHost <hostname> <upstream> "<ca_file>"`
   - `Use PyApp <hostname> <project> <appdir> <unixuser> <unixgroup>`
   - `Use RedirectVHost <hostname> <to_hostname>`
 - `deploy bootstrap-apache` writes these macros to `/etc/httpd/conf.d/macros.conf`. It also writes `VHost <hostname>` and `ServeFiles <docroot>` for hand-written sites
+- A site file must also work with macros of older versions: an unknown macro stops Apache for all sites, an unknown `Define` does not
+- `bootstrap-apache` also writes `Define server-status-addresses "<addresses>"` to `httpd.conf`. The status page is closed to all other computers
+
+## Changing Apache
+
+- Every change runs inside `ApacheChange`: one `deploy` at a time, `apachectl configtest` before Apache stops, the old files back if Apache refuses them or does not start
+- After the restart, `deploy` waits for the certificate (`certificates.py`) and reloads. The pause of five seconds and the second restart are only the fallback. Never shorten it, also not in tests
+- A site's user controls its home. Do not follow its links (`site_paths.py`), open its files without `O_NOFOLLOW`, or print its names without `escape_controls`
+
+## Tests
+
+- `uv run --managed-python pytest` runs the tests for any computer
+- `tests/linux/run.sh` runs the tests that need root, accounts and Apache in a container with Podman. They take more than half an hour
+- `tests/test_docs.py` checks the links and the `deploy` commands in the documentation
