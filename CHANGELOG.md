@@ -17,8 +17,9 @@ version, because `bootstrap-apache` needs a new option and some scripts must cha
 **For your sites:**
 
 - **Hidden files and addresses**, such as `/.env`, answer 403 on the whole server, also in sites
-  that you wrote by hand. A `go` or `wsgi` site that needs them must
-  [allow them](docs/04-site-types.md#hidden-addresses).
+  that you wrote by hand. Only `/.well-known/` stays open, and `proxy` sites pass on everything.
+  You can allow them for [`go` and `wsgi` sites](docs/04-site-types.md#hidden-addresses) and for
+  [sites that you wrote by hand](docs/04-site-types.md#hidden-files-in-hand-written-sites).
 - **New `go` sites** can write only in their own home and cannot use `sudo`. Existing ones stay
   as they are. See [Limits Of Go Services](docs/04-site-types.md#limits-of-go-services).
 - **The status page of Apache** no longer answers other computers, also not those in
@@ -68,7 +69,8 @@ The upgrade guide has [the details for scripts](docs/06-upgrading-from-1.0.5.md#
   ones, `deploy` shows `<hidden>` in their place.
 - **Services:** a `go` site could replace a service of the system, such as the SSH server. Now
   `deploy` changes only services that it wrote itself.
-- **Hidden files**, such as `.env`, are no longer public in any site.
+- **Hidden files**, such as `.env`, are no longer published by sites that you wrote by hand,
+  unless you allow it.
 - **The status page of Apache** is only for the server itself. Before, sites showed it to other
   computers, together with the whole configuration of Apache, if you had used
   `bootstrap-apache --all`.
