@@ -45,6 +45,9 @@ version, because `bootstrap-apache` needs a new option and some scripts must cha
   output of other programs goes to standard error.
 - **`create`, `adopt`, `import` and `restart`** can take up to two minutes, because they wait for
   the certificate. If it does not come, they end with status 0 and a warning.
+- **Two commands at once** wait for each other, for at most 30 minutes. Only `update` of different
+  sites can run at the same time. See
+  [Two Commands At Once](docs/03-site-lifecycle.md#two-commands-at-once).
 - **Linked files:** if you made a file of Apache or a project record a symbolic link, `deploy`
   replaces the link with a normal file.
 - **Root** is needed for all commands that change the server. They stop at once without it.
