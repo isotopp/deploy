@@ -42,12 +42,13 @@
 
 ## Changing Apache
 
-- Every change runs inside `ApacheChange`: one `deploy` at a time, `apachectl configtest` before Apache stops, the old files back if Apache refuses them or does not start
+- A command that changes the server runs inside `command_lock`, from before its first read. `update` locks only its site
+- Every change of Apache's files runs inside `ApacheChange`: `apachectl configtest` before Apache stops, the old files back if Apache refuses them or does not start
 - After the restart, `deploy` waits for the certificate (`certificates.py`) and reloads. The pause of five seconds and the second restart are only the fallback. Never shorten it, also not in tests
 - A site's user controls its home. Do not follow its links (`site_paths.py`), open its files without `O_NOFOLLOW`, or print its names without `escape_controls`
 
 ## Tests
 
 - `uv run --managed-python pytest` runs the tests for any computer
-- `tests/linux/run.sh` runs the tests that need root, accounts and Apache in a container with Podman. They take more than half an hour
+- `tests/linux/run.sh` runs the tests that need root, accounts and Apache in a container with Podman. All of them take more than half an hour in one container, so give it groups of test files in several containers
 - `tests/test_docs.py` checks the links and the `deploy` commands in the documentation

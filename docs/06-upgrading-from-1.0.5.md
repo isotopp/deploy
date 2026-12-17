@@ -755,8 +755,8 @@ for a private key, `chmod 700` for the home of a person.
   connection now gives 129 and SIGTERM gives 143.
 - **`create`, `adopt`, `import` and `restart`** can take up to two minutes, from version 2.0.0 on,
   if the authority for certificates is slow. If another command is at work, they first
-  [wait for it](03-site-lifecycle.md#two-commands-at-once), up to 30 minutes. Give them enough time. If no certificate comes, they
-  end with status 0 and have the reason in `warnings`.
+  [wait for it](03-site-lifecycle.md#two-commands-at-once), up to 30 minutes. Give them enough time.
+  If no certificate comes, they end with status 0 and have the reason in `warnings`.
 - **`bootstrap-apache`** checks the configuration from version 2.0.0 on, and puts the old files back
   if Apache refuses them. `--all` makes the copy `/etc/httpd.bak` as before, but replaces an older
   copy only when Apache has accepted the new files. It still does not restart Apache. A script

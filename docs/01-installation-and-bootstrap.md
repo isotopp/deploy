@@ -218,9 +218,10 @@ installed version.
 
 For later versions, [step 1](06-upgrading-from-1.0.5.md#step-1-install-the-new-version) and
 [step 2](06-upgrading-from-1.0.5.md#step-2-hide-private-files) of that page are enough.
-Step 2 is needed because a new version of `deploy` does not change the Apache configuration
+Run `apachectl configtest` first, because version 2.0.0 refuses most commands while the
+configuration has a mistake. Step 2 is needed because a new version of `deploy` does not change the Apache configuration
 on disk by itself. Version 2.0.0 needs your email address there once, and a restart of each
-`static`, `wsgi` and `go` site.
+`static`, `wsgi` and `go` site. `CHANGELOG.md` has the [whole list](../CHANGELOG.md).
 
 If you go back to an older version, `deploy restart` with that version removes
 `allow_dotfiles` and other settings that it does not know from the project record. Keep a
