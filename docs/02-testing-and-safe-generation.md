@@ -321,5 +321,9 @@ from `tests/linux/conftest.py` are available:
 - `old_deploy_cli(...)` does the same with version 1.0.5.
 - `systemctl.calls()` lists the calls `deploy` made to a stub `systemctl`, which
   always succeeds. The container runs no systemd. `apachectl configtest` is the real one.
+- `systemd` replaces that stub by one that starts and reloads the real Apache, with systemd's
+  limit of five starts in ten seconds.
+- `host` and `server` in `test_certificates.py` have a certificate authority of their own, Pebble,
+  which a test can make slow or let refuse. Nothing contacts Let's Encrypt.
 - `source_repository({"index.html": "hello"})` creates a Git repository under
   `/srv`. Use its `path`, `commit({...})` and `git(...)` to change it.
