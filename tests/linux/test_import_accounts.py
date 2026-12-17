@@ -79,6 +79,23 @@ def test_import_refuses_accounts_and_paths_that_do_not_fit(
     assert systemctl.calls() == []
 
 
+@pytest.mark.parametrize("username", ["root", "apache", "daemon", "nobody", "second-root"])
+def test_adopt_refuses_system_accounts(deploy_cli, systemctl, username) -> None:
+    useradd("--non-unique", "--uid", "0", "second-root")
+    before = files()
+
+    result = deploy_cli(
+        "adopt", "static", "site", "--hostname", "site.example.net",
+        "--source-type", "git", "--source", "https://example.net/site.git",
+        "--username", username, "--home", "/home/site",
+    )  # fmt: skip
+
+    assert result.returncode != 0
+    assert f"{username} is a system account" in result.stderr.splitlines()[-1]
+    assert files() == before
+    assert systemctl.calls() == []
+
+
 def test_the_normal_user_range_comes_from_login_defs(import_site, systemctl) -> None:
     useradd("--uid", "1500", "owner")
     Path("/home/owner/checkout").mkdir()

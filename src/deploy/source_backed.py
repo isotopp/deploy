@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .accounts import refuse_system_account
 from .command_common import CommonOptions, source_backed_backup_path, source_backed_home
 from .errors import (
     AdoptPreflightError,
@@ -72,7 +73,9 @@ def ensure_fresh_source_backed_target(project: DeployProject, options: CommonOpt
 def ensure_adoptable_source_backed_target(project: DeployProject, options: CommonOptions) -> None:
     if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
         return
-    if options.execution.mode is not RunMode.LIVE:
+    live = options.execution.mode is RunMode.LIVE
+    refuse_system_account(project.username, live=live)
+    if not live:
         return
 
     assert project.home is not None

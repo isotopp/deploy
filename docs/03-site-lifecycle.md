@@ -56,7 +56,7 @@ deploy --configtest /root/testconfig import wiki
 
 For `static`, `wsgi` and `go` sites, `import` makes the same checks as `adopt`. The account must exist, its home must match, and the checkout must be there. If the file names no `home`, the home of the account is used.
 
-The account must also be a normal user. `root`, `apache` and every account outside the range `UID_MIN` to `UID_MAX` in `/etc/login.defs` are refused. Without that file the range is 1000 to 60000.
+The account must also be a normal user. `root`, `apache` and every account outside the range `UID_MIN` to `UID_MAX` in `/etc/login.defs` are refused. Without that file the range is 1000 to 60000. `adopt` applies the same rule.
 
 `--dry-run` and `--configtest` may run on another machine, so they do not look at its accounts and directories. They refuse `root` and `apache` by name and print a warning about what was not checked.
 
