@@ -192,15 +192,15 @@ def create_project(project: DeployProject, options: CommonOptions) -> int:
     if isinstance(project, SourceBackedProject):
         # A problem that is there already must not cost an account that has to be removed again.
         with options.execution.step("check apache config"):
-            with ApacheChange(options, _create_command(project), project.name) as change:
+            with ApacheChange(options, _command_for("create", project), project.name) as change:
                 change.check()
     made = MadeByCreate()
     with _telling_what_is_left(project, options, made):
         return _create_checked_project(project, options, fragment, clash_warnings, made)
 
 
-def _create_command(project: DeployProject) -> str:
-    return f"create {project.project_type.removesuffix('_site')} {project.name}"
+def _command_for(action: str, project: DeployProject) -> str:
+    return f"{action} {project.project_type.removesuffix('_site')} {project.name}"
 
 
 @contextmanager
@@ -278,7 +278,7 @@ def _create_checked_project(
             _enable_and_start_go_site_service(project, options)
     with ApacheChange(
         options,
-        _create_command(project),
+        _command_for("create", project),
         project.name,
         fragment=options.config_file if fragment is not None else None,
         left_behind=lambda: _left_by_create(project, options, made),
@@ -326,7 +326,7 @@ def adopt_project(project: DeployProject, options: CommonOptions) -> int:
             if unit.owner is UnitOwner.NOBODY:
                 unit_warnings.append(missing_unit_warning(project, unit))
     store = ProjectStore(options.project_dir, context=options.execution)
-    command = _create_command(project).replace("create", "adopt", 1)
+    command = _command_for("adopt", project)
     with ApacheChange(options, command, project.name) as change:
         with options.execution.step("write apache state"):
             written, warnings = write_apache_state(project, options=options, store=store)
@@ -513,7 +513,7 @@ def _delete_invalid_project(
             f"check {options.apache_sites_dir} manually"
         )
     with ApacheChange(
-        options, f"delete {name}", name, force=force,
+        options, f"delete {name}", name, is_delete=True, force=force,
         when_interrupted=lambda: [
             f"The record and the Apache file of project {name} are removed.",
             f"Next step: look after the rest yourself. {warnings[0]}.",
@@ -700,7 +700,12 @@ def _delete_planned_project(
     # First take the site offline, so that its data no longer changes. All of this can be undone
     # with `deploy restart`.
     change = ApacheChange(
-        options, f"delete {name}", name, force=force, when_interrupted=progress.explain
+        options,
+        f"delete {name}",
+        name,
+        is_delete=True,
+        force=force,
+        when_interrupted=progress.explain,
     )
     with change:
         with options.execution.step("delete apache site file"):

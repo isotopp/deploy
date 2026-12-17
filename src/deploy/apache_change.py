@@ -237,21 +237,24 @@ class ApacheChange:
         site: str | None,
         *,
         fragment: Path | None = None,
+        is_delete: bool = False,
         force: bool = False,
         left_behind: Callable[[], list[str]] | None = None,
         when_interrupted: Callable[[], list[str]] | None = None,
     ) -> None:
         """`command` is what to type after `deploy`, to repeat it.
 
-        `fragment` is the file with the operator's own Apache lines. `force` goes on if the
-        problem is not from this change. `left_behind` describes what stays after a failure.
-        `when_interrupted` describes what is true if a signal stops the command after the change
-        has taken effect. Without it, the site is complete then.
+        `fragment` is the file with the operator's own Apache lines. After a refused `is_delete`,
+        the advice names --force. `force` goes on if the problem is not from this change.
+        `left_behind` describes what stays after a failure. `when_interrupted` describes what is
+        true if a signal stops the command after the change has taken effect. Without it, the
+        site is complete then.
         """
         self.options = options
         self.command = command
         self.site = site
         self.fragment = fragment.absolute() if fragment is not None else None
+        self.is_delete = is_delete
         self.force = force
         self.left_behind = left_behind
         self.when_interrupted = when_interrupted or self._site_is_complete
@@ -407,7 +410,7 @@ class ApacheChange:
                 "correct the file that Apache names, until 'apachectl configtest' prints "
                 f"'Syntax OK'. Then run {again} again."
             )
-            if self.command.startswith("delete "):
+            if self.is_delete:
                 next_step += (
                     f" Or remove the site now with 'deploy delete --force {self.site}', which "
                     "does not restart Apache."
