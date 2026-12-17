@@ -7,11 +7,15 @@ from __future__ import annotations
 
 import json
 import pwd
+import shutil
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+
+from deploy.models import GoSiteProject
+from deploy.systemd import render_go_site_service
 
 UNITS = Path("/etc/systemd/system")
 PACKAGED = Path("/usr/lib/systemd/system")
@@ -491,3 +495,136 @@ def test_the_unit_is_valid_and_previews_show_it(deploy_cli, source, tmp_path) ->
         ["systemd-analyze", "verify", "--man=no", path], capture_output=True, text=True, check=False
     )
     assert "deploy-wiki" not in checked.stderr, checked.stderr
+
+
+# The limits of Go services
+
+
+def verify(path: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["systemd-analyze", "verify", "--man=no", path], capture_output=True, text=True, check=False
+    )
+
+
+def exposure(path: Path) -> subprocess.CompletedProcess[str]:
+    """Fails if systemd rates the unit worse than 5.0 of 10. One without limits gets over 9."""
+    return subprocess.run(
+        ["systemd-analyze", "security", "--offline=true", "--threshold=50", "--no-pager", path],
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("home", ["/home/wiki", "/srv/wiki", "/var/lib/wiki"])
+def test_systemd_accepts_the_limits_for_each_home(deploy_cli, source, home) -> None:
+    try:
+        succeed(deploy_cli(*go_site(source, home=home)))
+        (Path(home) / "checkout/wiki").chmod(0o755)
+        path = UNITS / "deploy-wiki.service"
+
+        checked = verify(path)
+        assert "deploy-wiki" not in checked.stderr, checked.stderr
+        rated = exposure(path)
+        assert rated.returncode == 0, rated.stdout
+        assert f"BindPaths={home}\n" in path.read_text()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def test_systemd_reads_escaped_paths_as_they_are_meant(tmp_path) -> None:
+    home = tmp_path / "a %h $HOME ;b"
+    binary = home / "checkout/wiki"
+    binary.parent.mkdir(parents=True)
+    binary.write_text("#!/bin/sh\n")
+    project = GoSiteProject(
+        name="wiki", project_type="go_site", hostname="wiki.example.net", source_type="git",
+        source="https://example.net/wiki.git", username="root", project_dir="checkout",
+        upstream_port=3001, home="/home/wiki",
+    )  # fmt: skip
+    # The validation refuses this home.
+    object.__setattr__(project, "home", str(home))
+    path = tmp_path / "wiki.service"
+    path.write_text(render_go_site_service(project))
+
+    # systemd looks for the program, so this shows which path it understood.
+    assert f"{binary} is not executable" in verify(path).stderr
+    binary.chmod(0o755)
+    assert "wiki.service" not in verify(path).stderr
+
+
+def test_restart_confine_limits_a_site_from_1_0_5_and_back(
+    old_deploy_cli, deploy_cli, systemctl, source
+) -> None:
+    succeed(old_deploy_cli(*go_site(source)))
+    path = UNITS / "wiki.service"
+    saved = UNITS / "wiki.service.before-confine"
+    path.chmod(0o640)
+    old = path.read_text()
+    before = state()
+    succeed(deploy_cli("--dry-run", "restart", "wiki", "--confine"))
+    assert state() == before
+    assert exposure(path).returncode != 0
+    calls = len(systemctl.calls())
+
+    report = succeed(deploy_cli("restart", "wiki", "--confine"))
+
+    assert f"systemd_unit_file: {path}\n" in report
+    assert f"previous_unit_file: {saved}\n" in report
+    assert "ProtectSystem=strict\n" in path.read_text()
+    assert path.stat().st_mode & 0o777 == 0o640
+    assert saved.read_text() == old
+    assert saved.stat().st_mode & 0o777 == 0o640
+    assert exposure(path).returncode == 0
+    assert [call for call in systemctl.calls()[calls:] if "httpd" not in call] == [
+        "daemon-reload",
+        "restart wiki.service",
+        *["is-active --quiet wiki.service"] * 5,
+    ]
+    # A second run keeps what the first one saved.
+    succeed(deploy_cli("restart", "wiki", "--confine"))
+    assert saved.read_text() == old
+
+    succeed(deploy_cli("delete", "wiki"))
+    assert not path.exists() and not saved.exists()
+
+
+@pytest.mark.parametrize("failing", ["is-active*", "restart?wiki*"])
+def test_restart_confine_says_if_the_service_does_not_run(
+    old_deploy_cli, deploy_cli, systemctl, source, failing
+) -> None:
+    succeed(old_deploy_cli(*go_site(source)))
+    path = UNITS / "wiki.service"
+    old = path.read_text()
+    script = systemctl.directory / "systemctl"
+    working = script.read_text()
+    script.write_text(f'{working}case "$*" in {failing}) exit 3 ;; esac\n')
+
+    result = deploy_cli("restart", "wiki", "--confine")
+
+    refused(result, "journalctl -u wiki.service")
+    _, _, back = result.stderr.splitlines()[-1].partition("To go back to the old unit: ")
+    script.write_text(working)
+    subprocess.run(["sh", "-c", back.replace("systemctl", str(script))], check=True)
+    assert path.read_text() == old
+    assert not (UNITS / "wiki.service.before-confine").exists()
+
+
+def test_restart_confine_keeps_a_unit_saved_earlier(old_deploy_cli, deploy_cli, source) -> None:
+    succeed(old_deploy_cli(*go_site(source)))
+    saved = UNITS / "wiki.service.before-confine"
+    saved.write_text("something else\n")
+    before = state()
+
+    refused(deploy_cli("restart", "wiki", "--confine"), str(saved))
+
+    assert state() == before
+
+
+def test_restart_confine_refuses_the_unit_of_an_adopted_site(deploy_cli, systemctl, unit) -> None:
+    record()
+    unit(UNITS / "wiki.service", OPERATORS)
+    before = state()
+
+    refused(deploy_cli("restart", "wiki", "--confine"), "not written by deploy")
+
+    assert state() == before
+    assert systemctl.calls() == []

@@ -106,7 +106,7 @@ Each `go` site has a systemd service. Its name is the field `service_name` in th
 # deploy-project: wiki
 ```
 
-Do not remove this line. You may change the rest of the file, but `delete` removes it with your changes. Files that 1.0.5 wrote have no such line. `deploy` recognizes them if nothing in them, or in the record, was changed.
+Do not remove this line. Put your own settings into [a separate file](04-site-types.md#loosen-a-limit), because `delete` removes this one with your changes. Files that 1.0.5 wrote have no such line. `deploy` recognizes them if nothing in them, or in the record, was changed.
 
 What each command does depends on whose service it is:
 
@@ -131,11 +131,20 @@ If 1.0.5 replaced a service of the system, `delete` removes only the file of `de
 
 For `go` sites it also restarts the systemd service.
 
+`restart <name> --confine` first gives the service of an older `go` site [the limits that new ones have](04-site-types.md#limits-of-go-services). Only this option changes the file of an existing service. Plain `restart` and `update` never do. `--confine`
+
+- refuses services that `deploy` did not write, and files with settings of your own. It names their lines and changes nothing.
+- keeps the old file beside the new one, as `<service>.service.before-confine`.
+- checks for five seconds that the service keeps running. If it does not, the command fails and prints how to go back to the old file. A service that ends later is not noticed.
+
+Follow the steps in [Limit Your Go Sites](06-upgrading-from-1.0.5.md#limit-your-go-sites).
+
 Examples:
 
 ```sh
 deploy restart snackbag
 deploy restart wiki
+deploy restart wiki --confine
 ```
 
 Example safe preview:
@@ -315,7 +324,7 @@ deploy delete wiki
 
 If the record is [invalid](#invalid-records), `delete` removes the record and its fragment. It removes the Apache site file only if the record has a valid hostname that no other project uses. It does not touch the account, home directory or service, and says so in a warning.
 
-For `go` sites, `delete` also removes the service, [if `deploy` wrote it](#services-of-go-sites).
+For `go` sites, `delete` also removes the service and its `.before-confine` file, [if `deploy` wrote it](#services-of-go-sites).
 
 Force mode is for recovery cleanup:
 

@@ -93,7 +93,9 @@ deploy adopt go wiki \
 services of the system and of other projects. If the service does not exist, it warns you.
 
 `deploy` then starts, stops and restarts your service, but never changes or removes its
-file. See [Services Of Go Sites](03-site-lifecycle.md#services-of-go-sites).
+file. See [Services Of Go Sites](03-site-lifecycle.md#services-of-go-sites). So your service
+also does not get [the limits](04-site-types.md#limits-of-go-services) that `deploy` gives its
+own. You can add them yourself with `systemctl edit wiki.service`.
 
 For `go`, the upstream port is required in the new record format because Apache needs it for `ProxyVHost`.
 

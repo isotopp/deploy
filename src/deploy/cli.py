@@ -116,6 +116,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="regenerate apache config and restart httpd",
     )
     restart_parser.add_argument("name", help="project name")
+    restart_parser.add_argument(
+        "--confine",
+        action="store_true",
+        help="also give the service of an older go site the limits that new ones have",
+    )
 
     start_parser = subparsers.add_parser(
         "start",
@@ -692,7 +697,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return result
 
     if args.command == "restart":
-        result = restart_project(args.name, options)
+        result = restart_project(args.name, options, confine=args.confine)
         if options.execution.reporter is not None:
             options.execution.reporter.print_summary()
         return result

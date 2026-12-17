@@ -72,6 +72,8 @@ class ServiceUnit:
     system_path: Path | None = None
     other_project: str | None = None
     user: str | None = None
+    # Only with PROJECT.
+    text: str | None = None
 
     def describe(self) -> str:
         if self.system_path is not None:
@@ -114,7 +116,7 @@ def inspect_service_unit(project: GoSiteProject, options: CommonOptions) -> Serv
         if markers == {project.name} or (
             not markers and text == render_go_site_service_1_0_5(project)
         ):
-            return ServiceUnit(name, UnitOwner.PROJECT, path, system_path)
+            return ServiceUnit(name, UnitOwner.PROJECT, path, system_path, text=text)
     if system_path is not None:
         return ServiceUnit(name, UnitOwner.SYSTEM, path, system_path)
     if text is None:
