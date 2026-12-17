@@ -17,14 +17,17 @@ from .runner import CommandResult, CommandRunner
 from .runtime import RunMode
 from .settings import DeploySettings
 from .source_backed import (
-    configure_local_git_safe_directories,
+    GIT_ENVIRONMENT,
     ensure_adoptable_source_backed_target,
     ensure_fresh_source_backed_target,
     ensure_update_safe,
     normalize_static_site_permissions,
     provision_source_backed_project,
     purge_source_backed_project,
+    remove_old_safe_directories,
+    return_old_root_files,
 )
+from .source_bundle import bundle_path_for, read_source_branch, source_bundle
 from .systemd import (
     go_site_binary_name,
     go_site_service_unit_name,
@@ -405,6 +408,9 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
         if options.execution.command_log_path() is not None:
             print(f"command_log: {options.execution.command_log_path()}")
         return 0
+    # First, so that the project can still be found by name if this fails.
+    with reporter.step("remove old git safe directories") if reporter else _noop_context():
+        safe_directory_warnings = remove_old_safe_directories(project, options, force=force)
     with reporter.step("delete project metadata") if reporter else _noop_context():
         deleted_project_file = store.delete(name)
         deleted_fragment_file = store.delete_fragment(name)
@@ -417,6 +423,7 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
             deleted_site_file.unlink(missing_ok=True)
     with reporter.step("rewrite tls state") if reporter else _noop_context():
         tls_file, warnings = write_tls_state_excluding(options, store, excluded_names={name})
+        warnings.extend(safe_directory_warnings)
     if isinstance(project, GoSiteProject):
         deleted_systemd_unit_file = options.execution.stage_path(go_site_service_unit_path(project))
         with reporter.step("delete go service") if reporter else _noop_context():
@@ -482,26 +489,35 @@ def update_project(name: str, options: CommonOptions) -> int:
     store = ProjectStore(options.project_dir, context=options.execution)
     with reporter.step("load project") if reporter else _noop_context():
         project = store.load(name)
+    bundle: Path | None = None
+    source_backed = isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject))
+    if source_backed:
+        bundle = bundle_path_for(project)
     with reporter.step("build update plan") if reporter else _noop_context():
-        plan = build_update_plan(project)
-    runner = CommandRunner(options.execution)
-    if isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
-        with reporter.step("configure local git safe directories") if reporter else _noop_context():
-            configure_local_git_safe_directories(project, options)
+        plan = build_update_plan(project, bundle=bundle)
+    if source_backed:
+        with reporter.step("remove old git safe directories") if reporter else _noop_context():
+            remove_old_safe_directories(project, options)
         with reporter.step("update safety checks") if reporter else _noop_context():
             ensure_update_safe(project, options)
-    if plan.supported and plan.working_tree is not None:
-        with reporter.step("run update commands") if reporter else _noop_context():
+            if bundle is not None:
+                read_source_branch(project, options)
+        with reporter.step("return root-owned files") if reporter else _noop_context():
+            return_old_root_files(project, options)
+    if source_backed and plan.supported and plan.working_tree is not None:
+        runner = CommandRunner(options.execution)
+        with (
+            reporter.step("run update commands") if reporter else _noop_context(),
+            source_bundle(project, bundle, options),
+        ):
             for command in plan.commands:
-                if isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)) and (
-                    project.source_type != "local_git" or command[0] != "git"
-                ):
-                    if command[0] == "systemctl":
-                        runner.run(list(command), cwd=plan.working_tree)
-                    else:
-                        runner.run(list(command), cwd=plan.working_tree, username=project.username)
-                else:
-                    runner.run(list(command), cwd=plan.working_tree)
+                as_root = command[0] == "systemctl"
+                runner.run(
+                    list(command),
+                    cwd=plan.working_tree,
+                    username=None if as_root else project.username,
+                    env=GIT_ENVIRONMENT if command[0] == "git" else None,
+                )
         with reporter.step("normalize static site permissions") if reporter else _noop_context():
             normalize_static_site_permissions(project, options)
     if options.json_output:

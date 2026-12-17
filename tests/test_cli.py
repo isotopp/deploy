@@ -1,5 +1,6 @@
 import json
 import re
+from pathlib import Path
 
 from deploy.cli import main
 from deploy.errors import CreatePreflightError, ImportPreflightError
@@ -326,16 +327,29 @@ def test_create_static_site_does_not_uv_sync(tmp_path, capsys) -> None:
 
     assert exit_code == 0
     cmdlog = (configtest_prefix / "cmdlog.sh").read_text(encoding="utf-8")
-    assert "sudo -u keks -- sh -lc " not in cmdlog
-    assert "useradd -m -c 'Website owner keks.home.koehntopp.de' keks" in cmdlog
-    assert "git config --global --add safe.directory " in cmdlog
-    assert "/home/codex/site" in cmdlog
-    assert "/home/codex/site/.git" in cmdlog
-    assert "/home/keks/checkout" in cmdlog
-    assert "/home/keks/checkout/.git" in cmdlog
-    assert "git clone /home/codex/site /home/keks/checkout" in cmdlog
-    assert "chmod 711 /home/keks" in cmdlog
-    assert "chmod -R a+rX /home/keks/checkout" in cmdlog
+    private = re.search(r"/var/tmp/deploy-keks-[0-9a-f]{16}", cmdlog)
+    assert private is not None
+    commands = cmdlog.replace(private[0], "PRIVATE").split("\n\n", 1)[1]
+    as_keks = "sudo -u keks -- env GIT_TERMINAL_PROMPT=0 sh -lc"
+    assert commands.startswith(
+        "git -C /home/codex/site rev-parse --is-shallow-repository --symbolic-full-name HEAD\n"
+        "useradd -m -c 'Website owner keks.home.koehntopp.de' keks\n"
+        "mkdir -p /home/keks\n"
+        "chown keks:keks /home/keks\n"
+        "mkdir -m 0700 PRIVATE\n"
+        "git -C /home/codex/site bundle create - --branches --tags > PRIVATE/source.bundle\n"
+        "chgrp keks PRIVATE PRIVATE/source.bundle\n"
+        "chmod u=rwX,g=rX,o= PRIVATE PRIVATE/source.bundle\n"
+        f"{as_keks} 'cd /home/keks && exec git clone "
+        """'"'"'--branch=<current branch of /home/codex/site>'"'"' """
+        "PRIVATE/source.bundle /home/keks/checkout'\n"
+        "rm -rf PRIVATE\n"
+        f"{as_keks} 'cd /home/keks/checkout && exec "
+        "git remote set-url origin /home/codex/site'\n"
+        "chmod 711 /home/keks\n"
+        "chmod -R a+rX /home/keks/checkout\n"
+    )
+    assert not Path(private[0]).exists()
     assert "uv sync" not in cmdlog
 
 
@@ -1065,15 +1079,16 @@ def test_update_in_configtest_logs_git_commands_for_wsgi(tmp_path, capsys) -> No
     assert '"phase": "update"' in out
     assert '"supported": true' in out
     cmdlog = (configtest_prefix / "cmdlog.sh").read_text(encoding="utf-8")
-    assert "sudo -u webauthn -- git config --global --add safe.directory" not in cmdlog
+    assert "safe.directory" not in cmdlog
+    assert "sudo -u webauthn -- env GIT_TERMINAL_PROMPT=0 sh -lc " in cmdlog
     assert "sudo -u webauthn -- sh -lc " in cmdlog
     assert "cd /home/webauthn/webauthn && exec git reset --hard" in cmdlog
-    assert "cd /home/webauthn/webauthn && exec git pull --rebase" in cmdlog
+    assert "cd /home/webauthn/webauthn && exec git -c gc.autoDetach=false pull --rebase" in cmdlog
     assert "cd /home/webauthn/webauthn && exec " in cmdlog
     assert " sync'" in cmdlog
 
 
-def test_update_local_git_uses_env_inside_sudo(tmp_path, capsys) -> None:
+def test_update_local_git_pulls_a_bundle_as_the_site_user(tmp_path, git_config) -> None:
     project_dir = tmp_path / "projects"
     project_dir.mkdir()
     (project_dir / "keks").write_text(
@@ -1082,6 +1097,10 @@ def test_update_local_git_uses_env_inside_sudo(tmp_path, capsys) -> None:
             '"source_type":"local_git","source":"/home/kris/keks","username":"keks",'
             '"projectdir":"checkout","home":"/home/keks"}\n'
         ),
+        encoding="utf-8",
+    )
+    git_config.write_text(
+        "[safe]\n\tdirectory = /home/keks/checkout\n\tdirectory = /home/keks/checkout2\n",
         encoding="utf-8",
     )
     configtest_prefix = tmp_path / "staging"
@@ -1100,18 +1119,32 @@ def test_update_local_git_uses_env_inside_sudo(tmp_path, capsys) -> None:
 
     assert exit_code == 0
     cmdlog = (configtest_prefix / "cmdlog.sh").read_text(encoding="utf-8")
-    assert "git config --global --add safe.directory " in cmdlog
-    assert "/home/kris/keks" in cmdlog
-    assert "/home/kris/keks/.git" in cmdlog
-    assert "/home/keks/checkout" in cmdlog
-    assert "/home/keks/checkout/.git" in cmdlog
-    assert "cd /home/keks/checkout && exec git reset --hard" not in cmdlog
-    assert "cd /home/keks/checkout && exec git pull --rebase" not in cmdlog
-    assert "cd /home/keks/checkout" in cmdlog
-    assert "\ngit pull --rebase\n" in cmdlog
-    assert "chmod 711 /home/keks" in cmdlog
-    assert "chmod -R a+rX /home/keks/checkout" in cmdlog
-    assert "uv sync" not in cmdlog
+    private = re.search(r"/var/tmp/deploy-keks-[0-9a-f]{16}", cmdlog)
+    assert private is not None
+    in_checkout = (
+        "sudo -u keks -- env GIT_TERMINAL_PROMPT=0 sh -lc 'cd /home/keks/checkout && exec git"
+    )
+    unset = "git -C / config --global --fixed-value --unset-all safe.directory"
+    assert cmdlog.replace(private[0], "PRIVATE").split("\n\n", 1)[1] == (
+        f"{unset} /home/keks/checkout\n"
+        "git -C /home/kris/keks rev-parse --is-shallow-repository --symbolic-full-name HEAD\n"
+        "# deploy itself: give files in /home/keks/checkout that belong to root to keks, "
+        "except private and hard-linked ones\n"
+        "mkdir -m 0700 PRIVATE\n"
+        "git -C /home/kris/keks bundle create - --branches --tags > PRIVATE/source.bundle\n"
+        "chgrp keks PRIVATE PRIVATE/source.bundle\n"
+        "chmod u=rwX,g=rX,o= PRIVATE PRIVATE/source.bundle\n"
+        f"{in_checkout} reset --hard'\n"
+        f"{in_checkout} remote set-url origin /home/kris/keks'\n"
+        f"{in_checkout} -c gc.autoDetach=false "
+        "-c url.PRIVATE/source.bundle.insteadOf=/home/kris/keks pull --rebase'\n"
+        "rm -rf PRIVATE\n"
+        "chmod 711 /home/keks\n"
+        "chmod -R a+rX /home/keks/checkout\n"
+    )
+    assert not Path(private[0]).exists()
+    # A preview leaves root's Git configuration alone.
+    assert "/home/keks/checkout" in git_config.read_text(encoding="utf-8")
 
 
 def test_update_skips_proxy_project(tmp_path, capsys) -> None:
@@ -1167,7 +1200,7 @@ def test_update_go_site_builds_and_restarts_service(tmp_path, capsys) -> None:
     assert exit_code == 0
     cmdlog = (configtest_prefix / "cmdlog.sh").read_text(encoding="utf-8")
     assert "git reset --hard" in cmdlog
-    assert "git pull --rebase" in cmdlog
+    assert "insteadOf=/home/kris/wiki pull --rebase'" in cmdlog
     assert "cd /home/wiki/checkout && exec go build -o wiki" in cmdlog
     assert "systemctl restart wiki.service" in cmdlog
 
@@ -1218,12 +1251,8 @@ def test_create_wsgi_local_git_uses_checkout_and_updater(tmp_path, capsys) -> No
     assert '"source_type": "local_git"' in out
     cmdlog = (configtest_prefix / "cmdlog.sh").read_text(encoding="utf-8")
     assert "useradd -m -c 'Website owner demo.home.koehntopp.de' demo" in cmdlog
-    assert "git config --global --add safe.directory " in cmdlog
-    assert str(source_dir.resolve()) in cmdlog
-    assert str(source_dir.resolve() / ".git") in cmdlog
-    assert "/home/demo/checkout" in cmdlog
-    assert "/home/demo/checkout/.git" in cmdlog
-    assert f"git clone {source_dir.resolve()} /home/demo/checkout" in cmdlog
+    assert "safe.directory /home/demo" not in cmdlog
+    assert f"git remote set-url origin {source_dir}'" in cmdlog
     assert "sudo -u demo -- sh -lc 'cd /home/demo/checkout && exec " in cmdlog
     assert " sync'" in cmdlog
     assert "sudo -u demo -- sh -lc 'cd /home/demo/checkout && exec ln -sfn .venv venv'" in cmdlog

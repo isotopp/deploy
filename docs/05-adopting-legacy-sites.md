@@ -125,6 +125,7 @@ For adopted source-backed sites, `update` checks:
 
 - the working tree exists
 - it is actually a git checkout
+- for local source trees, it belongs to the site's Unix user
 - the configured `origin` matches the project source
 
 If those checks fail, `update` stops and tells you to inspect the repo manually.

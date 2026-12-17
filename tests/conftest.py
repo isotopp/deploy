@@ -28,6 +28,19 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(pytest.mark.skip(reason=reason))
 
 
+@pytest.fixture(autouse=True)
+def git_config(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Path | None:
+    """Keep the developer's global Git configuration out of tests on the host."""
+    if request.node.get_closest_marker("linux"):
+        return None
+    path = tmp_path_factory.mktemp("git") / "config"
+    path.touch()
+    request.getfixturevalue("monkeypatch").setenv("GIT_CONFIG_GLOBAL", str(path))
+    return path
+
+
 @pytest.fixture(scope="session")
 def linux_container() -> None:
     """Stop a test that changes the system but was not marked `linux`."""
