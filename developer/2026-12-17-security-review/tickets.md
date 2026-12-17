@@ -3,7 +3,7 @@
 Status: **approved** as a whole set on 2026-12-17; T-18
 retired, T-15 extended, T-22 and T-23 added to the first release, and
 T-24 to T-26 added to the second by the operator the same day.
-T-27 and T-28 fix what the [code review](code-review.md) found. Derived from the approved
+T-27 to T-29 fix what the [code review](code-review.md) found. Derived from the approved
 [user stories](user-stories.md) and the [security review](security-review.md).
 
 - Integration branch: `claude/security-review-deploy-helper-5f461f`
@@ -38,6 +38,7 @@ flowchart TB
   T26["T-26: Write a changelog"]
   T27["T-27: Fix the review findings about sites"]
   T28["T-28: Fix the review findings about commands"]
+  T29["T-29: Fix the findings of the second review"]
   T01 --> T02
   T01 --> T03
   T01 --> T04
@@ -86,12 +87,13 @@ flowchart TB
   T27 --> T28
   T27 --> T21
   T28 --> T21
+  T28 --> T29
 
   classDef done fill:#2da44e,stroke:#116329,color:#ffffff,stroke-width:1px
   classDef inflight fill:#f5b942,stroke:#7d4e00,color:#000000,stroke-width:4px
   classDef todo fill:#cf222e,stroke:#82071e,color:#ffffff,stroke-width:2px,stroke-dasharray:6 4
   class T01,T02,T03,T04,T05,T06,T07,T08,T09,T10,T11,T12,T13,T14,T15,T16,T17,T19,T20,T22,T23,T24,T25,T27 done
-  class T26,T28 inflight
+  class T26,T28,T29 inflight
   class T21 todo
 ```
 
@@ -126,6 +128,7 @@ flowchart TB
 | 🔶 [T-26: Write a changelog](#t-26) | [T-15](#t-15), [T-25](#t-25) | |
 | 🟢 [T-27: Fix the review findings about sites](#t-27) | none | `9d653a8` |
 | 🔶 [T-28: Fix the review findings about commands](#t-28) | [T-25](#t-25), [T-27](#t-27) | |
+| 🔶 [T-29: Fix the findings of the second review](#t-29) | [T-28](#t-28) | |
 
 ## Shared requirements
 
@@ -580,6 +583,16 @@ Stories: US-04, US-06. Prerequisites: [T-25](#t-25), [T-27](#t-27), because they
 - The accepted findings about code quality are fixed without changing behaviour.
 
 **Evidence:** Tests run two real commands at once. All older tests pass unchanged, except where the criteria change behaviour.
+
+<a id="t-29"></a>
+
+### T-29: Fix the findings of the second review
+
+Stories: those of the changed tickets. Prerequisites: [T-28](#t-28). Findings: the accepted ones of the second pass in the [code review](code-review.md).
+
+- Each accepted finding is fixed, and no criterion of an earlier ticket breaks.
+
+**Evidence:** A test for each finding about behaviour fails before the change.
 
 ## Notes
 
