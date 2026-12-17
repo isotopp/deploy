@@ -50,6 +50,31 @@ This produces:
 - `/root/wiki`
 - `/root/wiki.conf` if `wiki` is a `custom` project
 
+### Existing files
+
+If one of these files exists, `export` stops, names it and writes nothing. To replace the files, add `--overwrite`:
+
+```sh
+deploy export wiki --overwrite
+```
+
+Symbolic links, directories and everything else that is not a regular file are refused even with `--overwrite`. So you can export into a directory of another user, where a link could lead to a system file. But that user can change the files afterwards, so do not import them from there without reading them.
+
+New files are readable by every user, unless your `umask` forbids it. A replaced file never gets more permissions than it had, and belongs to you afterwards.
+
+If a file cannot be written, for example because the disk is full, the message says whether nothing was exported or which file was already replaced.
+
+### Previews
+
+`--dry-run` writes nothing and names the files. `--configtest <prefix>` writes them below the prefix, at the path of the current directory:
+
+```sh
+cd /root
+deploy --configtest /root/testconfig export wiki
+```
+
+This produces `/root/testconfig/root/wiki`. Both refuse what the real command would refuse, so they also need `--overwrite` if `/root/wiki` exists. They never change `/root/wiki`. Files of an earlier preview below the prefix do not count as existing and are replaced.
+
 ## Import
 
 `import <name>` reads `./<name>` and, for a `custom` project, its fragment `./<name>.conf`. It checks them, writes them to `/etc/projects`, regenerates Apache/TLS state, and restarts Apache. If a check fails or you decline, nothing is changed.

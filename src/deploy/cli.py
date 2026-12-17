@@ -21,6 +21,7 @@ from .command_handlers import (
     update_project,
 )
 from .errors import ImportPreflightError, ProjectNotFoundError, ProjectValidationError
+from .export_files import write_export
 from .import_checks import check_imported_project, confirm_fragment, read_fragment
 from .models import (
     CustomProject,
@@ -86,6 +87,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="export a project to ./<project> and optional ./<project>.conf",
     )
     export_parser.add_argument("name", help="project name")
+    export_parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="replace existing files; links and directories are still refused",
+    )
 
     import_parser = subparsers.add_parser(
         "import",
@@ -462,7 +468,8 @@ def export_project(
     store: ProjectStore,
     name: str,
     *,
-    json_output: bool,
+    options: CommonOptions,
+    overwrite: bool = False,
     reporter: VerboseReporter | None = None,
 ) -> int:
     with reporter.step("load project") if reporter else _noop_context():
@@ -470,34 +477,37 @@ def export_project(
         store.check_exportable(project)
     with reporter.step("load fragment") if reporter else _noop_context():
         fragment_content = store.load_fragment(name)
-    export_path = Path(name)
+    record_name = project_path(Path(), name).name
+    fragment_name = fragment_path(Path(), name).name
+    files = {record_name: dump_json(project.to_record()) + "\n"}
+    # Import refuses a fragment beside a type that does not use one.
+    if fragment_content is not None and isinstance(project, CustomProject):
+        files[fragment_name] = fragment_content
     with reporter.step("write export files") if reporter else _noop_context():
-        export_path.write_text(dump_json(project.to_record()) + "\n", encoding="utf-8")
-        wrote_fragment = False
-        # Import refuses a fragment beside a type that does not use one.
-        if fragment_content is not None and isinstance(project, CustomProject):
-            Path(f"{export_path}.conf").write_text(fragment_content, encoding="utf-8")
-            wrote_fragment = True
-    if fragment_content is not None and not wrote_fragment:
+        written = write_export(files, context=options.execution, overwrite=overwrite)
+    fragment_file = written.get(fragment_name)
+    if fragment_content is not None and fragment_file is None:
         print(
             f"warning: {store.fragment_path(name)} was not exported, "
             f"because a {project.project_type} project does not use a fragment",
             file=sys.stderr,
         )
-    if json_output:
+    if options.json_output:
         print(
             dump_json(
                 {
+                    "mode": options.execution.mode.value,
                     "project": project,
-                    "export_file": export_path,
-                    "fragment_file": Path(f"{export_path}.conf") if wrote_fragment else None,
+                    "export_file": written[record_name],
+                    "fragment_file": fragment_file,
                 }
             )
         )
         return 0
-    print(f"project_file: {export_path}")
-    if wrote_fragment:
-        print(f"fragment_file: {export_path}.conf")
+    print(f"mode: {options.execution.mode.value}")
+    print(f"project_file: {written[record_name]}")
+    if fragment_file is not None:
+        print(f"fragment_file: {fragment_file}")
     return 0
 
 
@@ -644,7 +654,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = export_project(
             store,
             args.name,
-            json_output=options.json_output,
+            options=options,
+            overwrite=args.overwrite,
             reporter=options.execution.reporter,
         )
         if options.execution.reporter is not None:

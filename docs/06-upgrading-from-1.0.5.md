@@ -502,6 +502,11 @@ for a private key, `chmod 700` for the home of a person.
   Or run `deploy bootstrap-apache --admin-email` once on the server itself. Plain
   `bootstrap-apache` writes no new file below `/etc/httpd`. It still leaves `httpd.conf`
   alone if that includes `conf.sites.d/*.conf`.
+- **`export` into the same directory again**, from version 2.0.0: it stops with exit status 1
+  if a file exists. Add `--overwrite` to replace the files, as before. It does not replace
+  symbolic links. If your script wants a link, export elsewhere and copy the files.
+  With `--dry-run`, `export` now writes nothing, and with `--configtest` only below the prefix.
+  The normal output starts with a new line `mode: live`, and the JSON output has `mode`.
 - **`import` of a `custom` project** needs `--accept-fragment`. Without it, a script stops
   with exit status 1 and nothing is changed. The option accepts whatever is in the file, so
   use it only for files that nobody else can change.

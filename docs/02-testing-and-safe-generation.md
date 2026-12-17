@@ -71,6 +71,11 @@ sed -n '1,40p' /root/testconfig/etc/httpd/conf.d/ssldomain.conf
 sed -n '1,200p' /root/testconfig/cmdlog.sh
 ```
 
+`export` normally writes to the current directory. With `--configtest` it writes to the same
+place below the prefix: in `/root`, `deploy --configtest /root/testconfig export wiki` writes
+`/root/testconfig/root/wiki`. [Export](03-site-lifecycle.md#export) says which files it refuses
+to replace.
+
 ## JSON Output
 
 Most read-oriented commands support `--json`.
