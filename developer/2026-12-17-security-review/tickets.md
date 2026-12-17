@@ -1,8 +1,8 @@
 # Tickets: security review
 
 Status: **approved** as a whole set on 2026-12-17; T-18
-retired, T-15 extended, and T-22 and T-23 added to the first release by the
-operator the same day. Derived from the approved
+retired, T-15 extended, T-22 and T-23 added to the first release, and
+T-24 added to the second by the operator the same day. Derived from the approved
 [user stories](user-stories.md) and the [security review](security-review.md).
 
 - Integration branch: `claude/security-review-deploy-helper-5f461f`
@@ -32,6 +32,7 @@ flowchart TB
   T21["T-21: Write the safety guide and finish the docs"]
   T22["T-22: Refuse system accounts in adopt"]
   T23["T-23: Store full paths of local sources"]
+  T24["T-24: Refuse dotfiles everywhere"]
   T01 --> T02
   T01 --> T03
   T01 --> T04
@@ -69,6 +70,9 @@ flowchart TB
   T17 --> T21
   T19 --> T21
   T20 --> T21
+  T02 --> T24
+  T08 --> T24
+  T24 --> T21
 
   classDef done fill:#2da44e,stroke:#116329,color:#ffffff,stroke-width:1px
   classDef inflight fill:#f5b942,stroke:#7d4e00,color:#000000,stroke-width:4px
@@ -101,9 +105,10 @@ flowchart TB
 | 🟥 [T-17: Restrict the server status page](#t-17) | [T-02](#t-02) | |
 | 🟥 [T-19: Confine Go services](#t-19) | [T-01](#t-01), [T-12](#t-12) | |
 | 🟥 [T-20: Explain errors plainly](#t-20) | none | |
-| 🟥 [T-21: Write the safety guide and finish the docs](#t-21) | [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20) | |
+| 🟥 [T-21: Write the safety guide and finish the docs](#t-21) | [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20), [T-24](#t-24) | |
 | 🟢 [T-22: Refuse system accounts in adopt](#t-22) | [T-07](#t-07) | `b074023` |
 | 🟢 [T-23: Store full paths of local sources](#t-23) | [T-03](#t-03), [T-05](#t-05) | `88e8e77` |
+| 🟥 [T-24: Refuse dotfiles everywhere](#t-24) | [T-02](#t-02), [T-08](#t-08) | |
 
 ## Shared requirements
 
@@ -123,7 +128,7 @@ These tickets do not depend on each other but edit the same code, so they run on
 after another:
 
 - `source_backed.py`, update handling: T-03, T-04, T-22, T-23, T-13
-- `apache_bootstrap.py`: T-02, T-16, T-17; T-15 also touches its file writes
+- `apache_bootstrap.py`: T-02, T-16, T-24, T-17; T-15 also touches its file writes
 - `cli.py`, import and export: T-07, T-10, T-14, T-20
 - `command_handlers.py`, create and delete: T-11, T-12, T-13, T-15
 
@@ -439,7 +444,7 @@ A beginner sees what is wrong and what to do.
 
 ### T-21: Write the safety guide and finish the docs
 
-Stories: US-09. Prerequisites: [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20).
+Stories: US-09. Prerequisites: [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20), [T-24](#t-24).
 
 The documentation teaches the safe way and matches the tool.
 
@@ -476,6 +481,23 @@ A site always updates from the repository it was made from, whatever the current
 - `update` of an older record with such a path still works, and warns with the path it uses.
 
 **Evidence:** CLI tests for each command. A container test creates a site from a relative path and updates it from another directory.
+
+<a id="t-24"></a>
+
+### T-24: Refuse dotfiles everywhere
+
+Stories: US-02. Prerequisites: [T-02](#t-02), [T-08](#t-08).
+
+No site publishes a dotfile unless the operator asks for it.
+
+- Apache refuses hidden files and everything in hidden directories on the whole server, also for `custom` and hand-written sites and `/var/www/html`. The rule is in `macros.conf`, so no new file is needed. A hand-written site can allow a name explicitly.
+- `go` and `wsgi` sites refuse addresses with a hidden name by default, because they run from a checkout. `--allow-dotfiles` lets them through for one site and is stored in the record.
+- `proxy` sites pass all addresses to their backend.
+- The top-level `/.well-known/` stays open everywhere, and certificate challenges still work.
+- A site file written by this version must not stop Apache if `macros.conf` is older.
+- A link with a normal name to a dotfile of the same owner is still served. The documentation says so.
+
+**Evidence:** `linux` requests to real Apache for each site type, including a custom site without `Use ServeFiles`, the option, and older macros.
 
 ## Notes
 
