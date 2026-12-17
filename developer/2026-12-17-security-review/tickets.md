@@ -67,9 +67,9 @@ flowchart TB
   classDef done fill:#2da44e,stroke:#116329,color:#ffffff,stroke-width:1px
   classDef inflight fill:#f5b942,stroke:#7d4e00,color:#000000,stroke-width:4px
   classDef todo fill:#cf222e,stroke:#82071e,color:#ffffff,stroke-width:2px,stroke-dasharray:6 4
-  class T01,T06 done
-  class T02,T03,T05 inflight
-  class T04,T07,T08,T09,T10,T11,T12,T13,T14,T15,T16,T17,T18,T19,T20,T21 todo
+  class T01,T05,T06 done
+  class T02,T03,T07 inflight
+  class T04,T08,T09,T10,T11,T12,T13,T14,T15,T16,T17,T18,T19,T20,T21 todo
 ```
 
 🟢 done · 🔶 in flight · 🟥 not done
@@ -80,9 +80,9 @@ flowchart TB
 | 🔶 [T-02: Serve only the website](#t-02) | [T-01](#t-01) | |
 | 🔶 [T-03: Keep root's Git out of site checkouts](#t-03) | [T-01](#t-01) | |
 | 🟥 [T-04: Change permissions as the site user](#t-04) | [T-01](#t-01) | |
-| 🔶 [T-05: Validate every field](#t-05) | none | |
+| 🟢 [T-05: Validate every field](#t-05) | none | `9a755f4` |
 | 🟢 [T-06: Show logs without a shell](#t-06) | none | `acc6863` |
-| 🟥 [T-07: Check imported projects](#t-07) | [T-05](#t-05) | |
+| 🔶 [T-07: Check imported projects](#t-07) | [T-05](#t-05) | |
 | 🟥 [T-08: Offer directory listings per site](#t-08) | [T-02](#t-02), [T-05](#t-05) | |
 | 🟥 [T-09: Prepare the first release](#t-09) | [T-02](#t-02), [T-03](#t-03), [T-04](#t-04), [T-05](#t-05), [T-06](#t-06), [T-07](#t-07), [T-08](#t-08) | |
 | 🟥 [T-10: Keep Git credentials out of records](#t-10) | [T-05](#t-05) | |
