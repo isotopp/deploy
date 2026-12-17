@@ -136,9 +136,13 @@ def test_bootstrap_all_logs_rotation_and_writes_managed_files(tmp_path) -> None:
     cmdlog = (tmp_path / "stage" / "cmdlog.sh").read_text(encoding="utf-8")
     httpd_root = settings.paths.httpd_conf.parent.parent
     httpd_backup = httpd_root.with_name("httpd.bak")
-    assert f"rm -rf {httpd_backup}" in cmdlog
-    assert f"mv {httpd_root} {httpd_backup}" in cmdlog
-    assert f"cp -a {httpd_backup} {httpd_root}" in cmdlog
+    # /etc/httpd itself never moves, and an older backup stays until the new files are accepted.
+    assert cmdlog.splitlines()[3:] == [
+        f"rm -rf {httpd_backup}.new",
+        f"cp -a {httpd_root} {httpd_backup}.new",
+        f"rm -rf {httpd_backup}",
+        f"mv {httpd_backup}.new {httpd_backup}",
+    ]
     staged_ssl = (
         tmp_path / "stage" / settings.paths.ssl_conf.relative_to(settings.paths.ssl_conf.anchor)
     ).read_text(encoding="utf-8")

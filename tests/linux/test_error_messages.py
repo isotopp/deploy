@@ -3,8 +3,11 @@
 import json
 import os
 import pwd
+import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -69,9 +72,26 @@ def test_sr21_a_site_whose_account_is_gone(deploy_cli, source_repository) -> Non
     assert_explained(deploy_cli("update", "blog"), "the user blog", "does not exist")
 
 
-def test_sr21_a_full_disk_and_a_read_only_one(deploy_cli) -> None:
-    full = deploy_cli("--apache-tls-config", "/dev/full", *PROXY)
-    assert_explained(full, "/dev/full", "the disk is full", "df -h", "not undone")
+@pytest.fixture
+def full_disk() -> Iterator[Path]:
+    """A small file system without any room."""
+    directory = Path("/dev/shm/full")
+    directory.mkdir()
+    with suppress(OSError), (directory / "ballast").open("wb", buffering=0) as ballast:
+        while ballast.write(bytes(4096)):
+            pass
+    yield directory
+    shutil.rmtree(directory)
+
+
+def test_sr21_a_full_disk_and_a_read_only_one(deploy_cli, full_disk) -> None:
+    tls_config = str(full_disk / "ssldomain.conf")
+    full = deploy_cli("--apache-tls-config", tls_config, *PROXY)
+    assert_explained(full, tls_config, "the disk is full", "df -h", "back as they were")
+    assert not Path("/etc/projects/wiki").exists()
+
+    device = deploy_cli("--apache-tls-config", "/dev/full", *PROXY)
+    assert_explained(device, "/dev/full", "already exists")
 
     # The source of deploy is mounted read-only.
     other = ("create", "proxy", "shop", "--hostname", "shop.example.invalid", *PROXY[5:])

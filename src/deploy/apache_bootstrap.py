@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from .apache import render_ssldomain_config, site_hostnames_from_dir
 from .errors import ProjectValidationError, SettingsError
 from .fs import FileSystem, read_text
 from .runner import CommandRunner
-from .runtime import ExecutionContext, RunMode
+from .runtime import ExecutionContext
 from .settings import DeploySettings, load_stored_settings
 from .status_page import (
     check_additional_addresses,
@@ -617,15 +618,15 @@ def bootstrap_added_files(
         existing_hostnames = site_hostnames_from_dir(paths.apache_sites_dir)
     with reporter.step("write bootstrap added files") if reporter else _noop_context():
         written = {
-            "macros_conf": fs.write_text(
+            "macros_conf": fs.replace_text(
                 paths.apache_macros_config, macros_conf_content(admin_email)
             ),
-            "ssldomain_conf": fs.write_text(
+            "ssldomain_conf": fs.replace_text(
                 paths.apache_tls_config,
                 render_ssldomain_config(existing_hostnames, fqdn=paths.machine_fqdn),
             ),
         }
-        written["httpd_conf"] = fs.write_text(
+        written["httpd_conf"] = fs.replace_text(
             paths.httpd_conf,
             ensure_include(httpd_text, paths.apache_sites_include),
         )
@@ -641,7 +642,7 @@ def bootstrap_ip_only(
     with reporter.step("update status ip restrictions") if reporter else _noop_context():
         path = settings.paths.httpd_conf
         updated = replace_status_addresses(read_text(path), status_addresses, path)
-        return {"httpd_conf": fs.write_text(path, updated)}
+        return {"httpd_conf": fs.replace_text(path, updated)}
 
 
 def render_httpd_conf(status_addresses: list[str], admin_email: str) -> str:
@@ -663,42 +664,51 @@ def bootstrap_all(
 ) -> dict[str, Path]:
     paths = settings.paths
     httpd_root = paths.httpd_conf.parent.parent
-    httpd_backup = httpd_root.with_name("httpd.bak")
+    new_backup = _new_backup(settings)
 
     reporter = fs.context.reporter
-    with reporter.step("rotate apache tree") if reporter else _noop_context():
-        runner.run(["rm", "-rf", str(httpd_backup)])
-        runner.run(["mv", str(httpd_root), str(httpd_backup)])
-        runner.run(["cp", "-a", str(httpd_backup), str(httpd_root)])
+    # The tree itself stays in place, and the backup of an earlier run too, until Apache has
+    # accepted the new files.
+    with reporter.step("copy apache tree") if reporter else _noop_context():
+        runner.run(["rm", "-rf", str(new_backup)])
+        runner.run(["cp", "-a", str(httpd_root), str(new_backup)])
 
     with reporter.step("ensure apache site directory") if reporter else _noop_context():
         fs.mkdir(paths.apache_sites_dir)
-    hostname_source_root = httpd_backup
-    if fs.context.mode is not RunMode.LIVE:
-        # In configtest/dry-run the rotation is logged, not executed, so the
-        # current httpd tree remains the only readable source of live state.
-        hostname_source_root = httpd_root
     with reporter.step("discover existing site hostnames") if reporter else _noop_context():
-        existing_hostnames = site_hostnames_from_dir(hostname_source_root / "conf.sites.d")
+        existing_hostnames = site_hostnames_from_dir(httpd_root / "conf.sites.d")
     with reporter.step("write bootstrap all files") if reporter else _noop_context():
         written: dict[str, Path] = {}
-        written["httpd_conf"] = fs.write_text(
+        written["httpd_conf"] = fs.replace_text(
             paths.httpd_conf,
             render_httpd_conf(status_addresses, admin_email),
         )
-        written["ssl_conf"] = fs.write_text(paths.ssl_conf, SSL_CONF_CONTENT)
-        written["brotli_module_conf"] = fs.write_text(paths.brotli_module_conf, BROTLI_CONF_CONTENT)
-        written["dav_module_conf"] = fs.write_text(paths.dav_module_conf, DAV_CONF_CONTENT)
-        written["cgi_module_conf"] = fs.write_text(paths.cgi_module_conf, CGI_CONF_CONTENT)
-        written["httpd_logrotate"] = fs.write_text(paths.httpd_logrotate, HTTPD_LOGROTATE_CONTENT)
-        written["macros_conf"] = fs.write_text(
+        written["ssl_conf"] = fs.replace_text(paths.ssl_conf, SSL_CONF_CONTENT)
+        written["brotli_module_conf"] = fs.replace_text(
+            paths.brotli_module_conf, BROTLI_CONF_CONTENT
+        )
+        written["dav_module_conf"] = fs.replace_text(paths.dav_module_conf, DAV_CONF_CONTENT)
+        written["cgi_module_conf"] = fs.replace_text(paths.cgi_module_conf, CGI_CONF_CONTENT)
+        written["httpd_logrotate"] = fs.replace_text(paths.httpd_logrotate, HTTPD_LOGROTATE_CONTENT)
+        written["macros_conf"] = fs.replace_text(
             paths.apache_macros_config, macros_conf_content(admin_email)
         )
-        written["ssldomain_conf"] = fs.write_text(
+        written["ssldomain_conf"] = fs.replace_text(
             paths.apache_tls_config,
             render_ssldomain_config(existing_hostnames, fqdn=paths.machine_fqdn),
         )
     return written
+
+
+def _new_backup(settings: DeploySettings) -> Path:
+    return settings.paths.httpd_conf.parent.parent.with_name("httpd.bak.new")
+
+
+def _keep_backup(settings: DeploySettings, runner: CommandRunner) -> None:
+    httpd_root = settings.paths.httpd_conf.parent.parent
+    httpd_backup = httpd_root.with_name("httpd.bak")
+    runner.run(["rm", "-rf", str(httpd_backup)])
+    runner.run(["mv", str(_new_backup(settings)), str(httpd_backup)])
 
 
 def run_bootstrap(
@@ -710,8 +720,11 @@ def run_bootstrap(
     admin_email: str | None = None,
     look_up_ip: bool = False,
     additional_ips: list[str] | None = None,
+    check: Callable[[], object] = lambda: None,
 ) -> BootstrapResult:
     """Write the shared Apache configuration in the operator's name.
+
+    `check` asks Apache whether it accepts the written files, and raises an error if not.
 
     Without `admin_email`, the address of an earlier run is used. The server's external
     address may see the status page with `mode_ip_only`, or with `look_up_ip` in other modes.
@@ -730,11 +743,19 @@ def run_bootstrap(
     status_addresses = [*([external_ip] if external_ip else []), *extra_ips]
 
     if mode_all:
-        written = bootstrap_all(settings, fs, runner, status_addresses, email)
-    elif mode_ip_only:
-        written = bootstrap_ip_only(settings, fs, status_addresses)
+        try:
+            written = bootstrap_all(settings, fs, runner, status_addresses, email)
+            check()
+        except BaseException:
+            runner.run(["rm", "-rf", str(_new_backup(settings))], check=False)
+            raise
+        _keep_backup(settings, runner)
     else:
-        written = bootstrap_added_files(settings, fs, email, status_addresses)
+        if mode_ip_only:
+            written = bootstrap_ip_only(settings, fs, status_addresses)
+        else:
+            written = bootstrap_added_files(settings, fs, email, status_addresses)
+        check()
 
     warnings = []
     if not mode_all:

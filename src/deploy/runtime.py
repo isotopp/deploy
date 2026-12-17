@@ -3,10 +3,12 @@ from __future__ import annotations
 import shlex
 import time
 from collections.abc import Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+
+from .saved_files import SavedFiles
 
 
 class RunMode(Enum):
@@ -22,6 +24,12 @@ class TimedEvent:
     elapsed_seconds: float
 
 
+def _say(text: str) -> None:
+    """Print progress. A terminal that has gone must not stop a command halfway."""
+    with suppress(OSError):
+        print(text)
+
+
 @dataclass
 class VerboseReporter:
     phase: str
@@ -31,30 +39,30 @@ class VerboseReporter:
     @contextmanager
     def step(self, name: str):
         started_at = time.perf_counter()
-        print(f"verbose: start step {name}")
+        _say(f"verbose: start step {name}")
         try:
             yield
         finally:
             elapsed = time.perf_counter() - started_at
             self.events.append(TimedEvent(kind="step", name=name, elapsed_seconds=elapsed))
-            print(f"verbose: done step {name} in {elapsed:.3f}s")
+            _say(f"verbose: done step {name} in {elapsed:.3f}s")
 
     def command_started(self, command: str) -> float:
         started_at = time.perf_counter()
-        print(f"verbose: start command {command}")
+        _say(f"verbose: start command {command}")
         return started_at
 
     def command_finished(self, command: str, started_at: float, returncode: int) -> None:
         elapsed = time.perf_counter() - started_at
         self.events.append(TimedEvent(kind="command", name=command, elapsed_seconds=elapsed))
-        print(f"verbose: done command {command} rc={returncode} in {elapsed:.3f}s")
+        _say(f"verbose: done command {command} rc={returncode} in {elapsed:.3f}s")
 
     def print_summary(self) -> None:
         total = time.perf_counter() - self._phase_started_at
-        print(f"verbose: summary for {self.phase}")
+        _say(f"verbose: summary for {self.phase}")
         for event in self.events:
-            print(f"verbose: {event.kind} {event.name} {event.elapsed_seconds:.3f}s")
-        print(f"verbose: total {total:.3f}s")
+            _say(f"verbose: {event.kind} {event.name} {event.elapsed_seconds:.3f}s")
+        _say(f"verbose: total {total:.3f}s")
 
 
 @dataclass(frozen=True)
@@ -64,6 +72,8 @@ class ExecutionContext:
     reporter: VerboseReporter | None = None
     # Standard output is for one JSON document, so programs must not write to it.
     json_output: bool = False
+    # What a failed command puts back. Only files that are written with FileSystem count.
+    saved_files: SavedFiles = field(default_factory=SavedFiles)
 
     def stage_path(self, path: Path) -> Path:
         if self.mode is not RunMode.CONFIGTEST:

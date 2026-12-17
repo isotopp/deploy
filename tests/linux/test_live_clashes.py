@@ -100,16 +100,18 @@ def test_the_advice_never_removes_somebody_elses_account(deploy_cli, source) -> 
     assert "userdel" not in result.stderr.splitlines()[-1]
 
 
-def test_create_that_failed_at_the_end_is_finished_with_restart(
+def test_create_that_failed_at_the_end_can_be_repeated(
     deploy_cli, systemctl, source
 ) -> None:
     working = (systemctl.directory / "systemctl").read_text(encoding="utf-8")
     break_systemctl(systemctl)
-    assert deploy_cli(*static(source)).returncode != 0
+    failed = deploy_cli(*static(source))
+    assert failed.returncode != 0 and "run: userdel -r blog\n" in failed.stderr
+    assert not (RECORDS / "blog").exists()
     (systemctl.directory / "systemctl").write_text(working, encoding="utf-8")
 
-    refused(deploy_cli(*static(source)), "'deploy restart blog'")
-    succeed(deploy_cli("restart", "blog"))
+    subprocess.run(["userdel", "-r", "blog"], check=True, capture_output=True)
+    succeed(deploy_cli(*static(source)))
     assert (SITES / "blog.example.net.conf").is_file()
 
 

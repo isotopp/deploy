@@ -205,7 +205,7 @@ def private_file() -> Iterator[Path]:
 
 def assert_refused(result: subprocess.CompletedProcess[str], reason: str) -> None:
     assert result.returncode != 0
-    message = result.stderr.splitlines()[-1]
+    [message] = [line for line in result.stderr.splitlines() if "error: " in line]
     assert "project blog: " in message
     assert f"{CHECKOUT}/pyproject.toml" in message
     assert reason in message

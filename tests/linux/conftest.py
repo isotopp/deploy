@@ -28,12 +28,22 @@ SYSTEM_PATHS = (
     Path("/var/backups"),
     Path("/var/www"),
     Path("/var/lib/httpd"),
+    Path("/var/lib/deploy"),
+    Path("/etc/motd.d"),
 )
 
 
+@pytest.fixture(scope="session")
+def first_certificate(linux_container: None) -> None:
+    """The certificate in Fedora's ssl.conf, which systemd makes before Apache's first start."""
+    subprocess.run(["/usr/libexec/httpd-ssl-gencerts"], check=True, capture_output=True)
+
+
 @pytest.fixture
-def clean_system(linux_container: None, tmp_path: Path) -> Iterator[None]:
+def clean_system(first_certificate: None, tmp_path: Path) -> Iterator[None]:
     """Put users, homes and configuration back after the test."""
+    # systemd normally creates this directory.
+    Path("/run/httpd").mkdir(exist_ok=True)
     saved = tmp_path / "saved-system"
     saved.mkdir()
     for path in SYSTEM_PATHS:
@@ -255,9 +265,6 @@ def apache(
 
     Create the sites first, then call `restart`.
     """
-    # The packaged ssl.conf names this certificate, which the package does not create.
-    certificate = Path("/etc/pki/tls/certs/localhost.crt")
-    packaged_key = Path("/etc/pki/tls/private/localhost.key")
     server = ApacheServer(tmp_path / "server.crt")
     key = server.certificate.with_suffix(".key")
     subprocess.run(
@@ -268,15 +275,9 @@ def apache(
         capture_output=True,
         check=True,
     )  # fmt: skip
-    shutil.copy(server.certificate, certificate)
-    shutil.copy(key, packaged_key)
-    # systemd normally creates this directory.
-    Path("/run/httpd").mkdir(exist_ok=True)
     bootstrapped = deploy_cli("bootstrap-apache", "--admin-email", ADMIN_EMAIL)
     assert bootstrapped.returncode == 0, bootstrapped.stderr
 
     yield server
 
     server.stop()
-    certificate.unlink()
-    packaged_key.unlink()
