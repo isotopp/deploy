@@ -9,6 +9,16 @@ Recommended reading order:
 3. [Site Lifecycle](./docs/03-site-lifecycle.md)
 4. [Site Types](./docs/04-site-types.md)
 5. [Adopting Legacy Sites](./docs/05-adopting-legacy-sites.md)
+6. [Upgrading From 1.0.5 Or Earlier](./docs/06-upgrading-from-1.0.5.md)
+
+## Upgrading
+
+**If a server runs version 1.0.5 or earlier, follow
+[Upgrading From 1.0.5 Or Earlier](./docs/06-upgrading-from-1.0.5.md) now.** These versions
+have serious security holes, and installing the new version alone does not close them.
+`deploy version` prints the installed version.
+
+## Overview
 
 The current deploy model supports these site types:
 
@@ -22,6 +32,8 @@ The current deploy model supports these site types:
 The main commands are:
 
 - `deploy show`
+- `deploy export`
+- `deploy import`
 - `deploy create`
 - `deploy adopt`
 - `deploy restart`
@@ -31,6 +43,7 @@ The main commands are:
 - `deploy logs`
 - `deploy delete`
 - `deploy bootstrap-apache`
+- `deploy version`
 
 Typical workflow:
 

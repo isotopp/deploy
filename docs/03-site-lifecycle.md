@@ -212,26 +212,8 @@ The site's user needs no access to it:
 The source needs at least one commit, a checked-out branch for `create`, and its full
 history. Commit your changes, because `deploy` publishes only what is committed.
 
-### After An Upgrade From 1.0.5 Or Earlier
-
-Earlier versions ran Git as root in the checkout of a `local_git` site. The next
-`update` cleans up after them:
-
-- Files in the checkout that belong to root are given to the site's user. Private files,
-  which only root can read, stay as they are, and `deploy` names them.
-- The `safe.directory` entries for that checkout are removed from root's global Git
-  configuration. `delete` removes them too. Entries for your source stay.
-
-Earlier versions could also give files inside your source repository to the site's user.
-`deploy` does not change your repository, so check it and take the files back yourself,
-once for each source:
-
-```sh
-chown -R kris:kris /home/kris/Source/mysite/.git
-sudo -u kris git -C /home/kris/Source/mysite fsck
-```
-
-Use the owner and path of your own source. `fsck` reports files that were altered.
+Versions up to 1.0.5 worked differently and left traces in checkouts and sources.
+[Upgrading From 1.0.5 Or Earlier](06-upgrading-from-1.0.5.md) explains how to repair them.
 
 ### Adopted Sites
 
