@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import CommandExecutionError
 from .runtime import ExecutionContext, RunMode, shell_join
+
+FOLLOW_POLL_SECONDS = 0.1
+FOLLOW_STOP_SECONDS = 2.0
 
 
 @dataclass(frozen=True)
@@ -95,3 +100,60 @@ class CommandRunner:
         if reporter is not None and started_at is not None:
             reporter.command_finished(command_text, started_at, 0)
         return CommandResult(argv=effective_command, returncode=0)
+
+    def follow(self, commands: Sequence[Sequence[str]]) -> None:
+        """Run commands side by side until one ends or the operator presses Ctrl-C.
+
+        No command outlives this call. Ctrl-C is the normal way to stop, not an error.
+        """
+        if self.context.mode is not RunMode.LIVE:
+            for command in commands:
+                self.run(command)
+            return
+
+        reporter = self.context.reporter
+        processes: list[subprocess.Popen[bytes]] = []
+        started: list[tuple[str, float]] = []
+        try:
+            for command in commands:
+                command_text = shell_join(command)
+                if reporter is not None:
+                    started.append((command_text, reporter.command_started(command_text)))
+                try:
+                    processes.append(subprocess.Popen(tuple(command)))
+                except OSError as exc:
+                    raise CommandExecutionError(
+                        f"could not start command: {command_text}: {exc.strerror}"
+                    ) from exc
+            while all(process.poll() is None for process in processes):
+                time.sleep(FOLLOW_POLL_SECONDS)
+            for command, process in zip(commands, processes, strict=True):
+                if process.returncode:
+                    raise CommandExecutionError(
+                        f"command failed with exit code {process.returncode}: {shell_join(command)}"
+                    )
+        except KeyboardInterrupt:
+            pass
+        finally:
+            _stop_processes(processes)
+            if reporter is not None:
+                # A command that could not be started has no process to report.
+                for (command_text, started_at), process in zip(started, processes, strict=False):
+                    reporter.command_finished(command_text, started_at, process.returncode)
+
+
+def _stop_processes(processes: Sequence[subprocess.Popen[bytes]]) -> None:
+    # A second Ctrl-C must not interrupt the cleanup and leave a process behind.
+    previous_handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        for process in processes:
+            process.terminate()
+        deadline = time.monotonic() + FOLLOW_STOP_SECONDS
+        for process in processes:
+            try:
+                process.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+    finally:
+        signal.signal(signal.SIGINT, previous_handler)

@@ -544,14 +544,11 @@ def logs_project(name: str, options: CommonOptions) -> int:
         access_log = DeploySettings().paths.apache_log_dir / f"access-{project.hostname}.log"
     runner = CommandRunner(options.execution)
     with reporter.step("open logs") if reporter else _noop_context():
+        commands = [["tail", "-F", str(error_log), str(access_log)]]
         if isinstance(project, GoSiteProject):
-            command = (
-                f"tail -F {error_log} {access_log} & "
-                f"exec journalctl --no-pager -u {go_site_service_unit_name(project)} -f"
-            )
-            runner.run(["sh", "-lc", command])
-        else:
-            runner.run(["tail", "-F", str(error_log), str(access_log)])
+            unit_name = go_site_service_unit_name(project)
+            commands.append(["journalctl", "--no-pager", "-u", unit_name, "-f"])
+        runner.follow(commands)
     if options.json_output:
         print(
             dump_json(
