@@ -38,7 +38,12 @@ from .errors import (
 )
 from .fs import FileSystem, read_text
 from .gitops import build_update_plan, local_git_source
-from .models import CustomProject, DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
+from .models import (
+    CustomProject,
+    DeployProject,
+    GoSiteProject,
+    SourceBackedProject,
+)
 from .notices import warn
 from .output import escape_controls
 from .project_store import ProjectStore
@@ -105,17 +110,11 @@ def _forced_command_warnings(result: CommandResult) -> list[str]:
     return [f"forced cleanup command failed ({result.returncode}): {' '.join(result.argv)}"]
 
 
-def _go_site_checkout_path(project: GoSiteProject) -> Path:
-    assert project.home is not None
-    return Path(project.home) / project.project_dir
-
-
 def _build_go_site_binary(project: GoSiteProject, options: CommonOptions) -> None:
-    checkout_path = _go_site_checkout_path(project)
     runner = CommandRunner(options.execution)
     runner.run(
         ["go", "build", "-o", go_site_binary_name(project)],
-        cwd=checkout_path,
+        cwd=project.checkout,
         username=project.username,
     )
 
@@ -197,7 +196,7 @@ def create_project(project: DeployProject, options: CommonOptions) -> int:
         if isinstance(project, GoSiteProject):
             ensure_unit_can_be_written(project, options)
         ensure_fresh_source_backed_target(project, options)
-    if isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
+    if isinstance(project, SourceBackedProject):
         # A problem that is there already must not cost an account that has to be removed again.
         with options.execution.step("check apache config"):
             with ApacheChange(options, _create_command(project), project.name) as change:
@@ -233,7 +232,7 @@ def _left_by_create(
     Never name what another command has made, or a site that has a record: it may be online.
     """
     if options.execution.mode is not RunMode.LIVE or not isinstance(
-        project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)
+        project, SourceBackedProject
     ):
         return []
     if os.path.lexists(options.project_dir / project.name):
@@ -570,7 +569,7 @@ def _invalid_project_hostname(name: str, store: ProjectStore) -> str | None:
 
 def _kept_account_warning(project: DeployProject, reason: Exception) -> str:
     """Explain what `--force` left behind, and how to finish by hand."""
-    assert isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject))
+    assert isinstance(project, SourceBackedProject)
     return (
         f"{reason}. So the account {project.username} and its home directory were kept, also with "
         "--force. Solve this problem first. "
@@ -818,7 +817,7 @@ def _delete_planned_project(
 
 
 def _warn_about_short_source_path(
-    project: StaticSiteProject | WsgiSiteProject | GoSiteProject, store: ProjectStore
+    project: SourceBackedProject, store: ProjectStore
 ) -> None:
     """Up to 1.0.5, records kept a local source as typed."""
     if project.source_type != "local_git" or project.source.startswith("/"):
@@ -836,7 +835,7 @@ def update_project(name: str, options: CommonOptions) -> int:
     with options.execution.step("load project"):
         project = store.load_with_warning(name)
     bundle: Path | None = None
-    source_backed = isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject))
+    source_backed = isinstance(project, SourceBackedProject)
     if source_backed:
         bundle = bundle_path_for(project)
         _warn_about_short_source_path(project, store)

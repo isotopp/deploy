@@ -52,7 +52,9 @@ class BaseProject:
 
 
 @dataclass(frozen=True)
-class StaticSiteProject(BaseProject):
+class SourceBackedProject(BaseProject):
+    """A site with an account and a checkout of a Git repository."""
+
     source_type: SourceType
     source: str
     username: str
@@ -60,11 +62,23 @@ class StaticSiteProject(BaseProject):
     home: str | None = None
     managed_user: bool = True
     managed_checkout: bool = True
-    directory_listing: bool = False
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        _check_source_backed(self)
+        check_source(self.source_type, self.source)
+        check_username(self.username)
+        check_home(self.home)
+        check_project_dir(self.project_dir, home=self.home)
+
+    @property
+    def checkout(self) -> Path:
+        """The path of the checkout. Some old records have no home, but the whole path."""
+        return Path(self.home or "") / self.project_dir
+
+
+@dataclass(frozen=True)
+class StaticSiteProject(SourceBackedProject):
+    directory_listing: bool = False
 
 
 @dataclass(frozen=True)
@@ -77,19 +91,8 @@ class RedirectSiteProject(BaseProject):
 
 
 @dataclass(frozen=True)
-class WsgiSiteProject(BaseProject):
-    source_type: SourceType
-    source: str
-    username: str
-    project_dir: str
-    home: str | None = None
-    managed_user: bool = True
-    managed_checkout: bool = True
+class WsgiSiteProject(SourceBackedProject):
     allow_dotfiles: bool = False
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        _check_source_backed(self)
 
 
 @dataclass(frozen=True)
@@ -129,23 +132,16 @@ class CustomProject(BaseProject):
     config: bool = True
 
 
-@dataclass(frozen=True)
-class GoSiteProject(BaseProject):
-    source_type: SourceType
-    source: str
-    username: str
-    project_dir: str
+# By keyword only, because a field without a default value follows others that have one.
+@dataclass(frozen=True, kw_only=True)
+class GoSiteProject(SourceBackedProject):
     upstream_port: int
-    home: str | None = None
-    managed_user: bool = True
-    managed_checkout: bool = True
     binary_name: str | None = None
     service_name: str | None = None
     allow_dotfiles: bool = False
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        _check_source_backed(self)
         check_port("upstream_port", self.upstream_port)
         check_binary_name(self.binary_name)
         check_service_name(self.service_name)
@@ -159,13 +155,6 @@ DeployProject = (
     | CustomProject
     | GoSiteProject
 )
-
-
-def _check_source_backed(project: StaticSiteProject | WsgiSiteProject | GoSiteProject) -> None:
-    check_source(project.source_type, project.source)
-    check_username(project.username)
-    check_home(project.home)
-    check_project_dir(project.project_dir, home=project.home)
 
 
 def command_name_to_project_type(name: str) -> ProjectType:

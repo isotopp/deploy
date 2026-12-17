@@ -17,7 +17,7 @@ from .apache import render_site_config
 from .command_common import CommonOptions, source_backed_home
 from .errors import DeployError, ProjectNotFoundError, ProjectValidationError, SiteClashError
 from .fs import FileSystem
-from .models import DeployProject
+from .models import DeployProject, SourceBackedProject
 from .project_store import ProjectStore
 
 
@@ -263,7 +263,9 @@ def _site(
         or (kind == "proxy" and _is_this_server(text(record.get("upstream_host")), options))
     ):
         port = None
-    home = source_backed_home(project) if project is not None else text(record.get("home"))
+    home: str | Path | None = text(record.get("home"))
+    if project is not None:
+        home = source_backed_home(project) if isinstance(project, SourceBackedProject) else None
     copy_of = text(record.get("project"))
     return Site(
         name=name,

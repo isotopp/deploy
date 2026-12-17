@@ -6,7 +6,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .gitops import local_git_source
-from .models import DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
+from .models import (
+    DeployProject,
+    GoSiteProject,
+    SourceBackedProject,
+)
 from .output import dump_json
 from .runtime import ExecutionContext
 from .systemd import go_site_service_basename, new_go_site_service_name
@@ -62,7 +66,7 @@ def prepare_project_for_create(project: DeployProject) -> DeployProject:
 
 
 def _prepare_project(project: DeployProject) -> DeployProject:
-    if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
+    if not isinstance(project, SourceBackedProject):
         return project
     check_new_source(project.name, project.source)
     if project.home is None:
@@ -80,8 +84,5 @@ def prepare_project_for_adopt(project: DeployProject) -> DeployProject:
     return _prepare_project(project)
 
 
-def source_backed_home(project: DeployProject) -> Path | None:
-    if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
-        return None
-    home = project.home or default_home(project.username)
-    return Path(home)
+def source_backed_home(project: SourceBackedProject) -> Path:
+    return Path(project.home or default_home(project.username))

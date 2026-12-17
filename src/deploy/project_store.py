@@ -13,9 +13,7 @@ from .errors import ProjectNotFoundError, ProjectValidationError
 from .fs import FileSystem, read_text
 from .models import (
     DeployProject,
-    GoSiteProject,
-    StaticSiteProject,
-    WsgiSiteProject,
+    SourceBackedProject,
     fragment_path,
     project_from_record,
     project_path,
@@ -208,6 +206,4 @@ def _naming_record(path: Path) -> Generator[None]:
 
 
 def _source_has_credentials(project: DeployProject) -> bool:
-    return isinstance(
-        project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)
-    ) and has_credentials(project.source)
+    return isinstance(project, SourceBackedProject) and has_credentials(project.source)

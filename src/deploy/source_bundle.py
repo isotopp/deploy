@@ -19,14 +19,12 @@ from pathlib import Path
 from .command_common import CommonOptions
 from .errors import SourceRepositoryError
 from .gitops import local_git_source
-from .models import GoSiteProject, StaticSiteProject, WsgiSiteProject
+from .models import SourceBackedProject
 from .runner import CommandRunner
 
 # Not /tmp, which is often a small RAM disk.
 BUNDLE_PARENT = Path("/var/tmp")
 BRANCH_PREFIX = "refs/heads/"
-
-SourceBackedProject = StaticSiteProject | WsgiSiteProject | GoSiteProject
 
 
 def bundle_path_for(project: SourceBackedProject) -> Path | None:
