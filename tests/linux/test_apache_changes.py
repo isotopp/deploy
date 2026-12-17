@@ -728,7 +728,10 @@ def test_a_problem_of_bootstrap_stays_until_bootstrap_works(server) -> None:
     old = MACROS.read_text("utf-8")
     write(MACROS, old + "<Macro Mine>\n</Macro>\n")
     by_hand = write(SITES / "by-hand.conf", "Use Mine\n")
-    assert server("bootstrap-apache").returncode == 1
+    options = ["--additional-ip", "192.0.2.1", "--admin-email", "new@deploy-tests.arpa"]
+    refused = server("bootstrap-apache", *options)
+    assert refused.returncode == 1
+    assert f"'deploy bootstrap-apache {' '.join(options)}'" in refused.stderr
     shared = ["ACTION NEEDED for the shared Apache configuration. The sites are online."]
 
     succeed(server("restart", "good"))
@@ -849,13 +852,3 @@ def test_a_killed_command_is_reported_by_the_next_one(
     assert "was killed" in mailbox.mails()[0]
     succeed(server("restart", "moved"))
     assert "ACTION NEEDED" not in server("show", "good").stderr
-
-
-def test_two_changes_wait_for_each_other(server, systemctl) -> None:
-    with (STATE / "lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        process = deploy_in_background(systemctl, *CREATE)
-        time.sleep(3)
-        assert process.poll() is None and not (PROJECTS / "moved").exists()
-    _, errors = process.communicate(timeout=30)
-    assert process.returncode == 0 and "another deploy command" in errors

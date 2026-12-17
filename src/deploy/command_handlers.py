@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import pwd
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -70,6 +69,7 @@ from .source_backed import (
     ensure_adoptable_source_backed_target,
     ensure_fresh_source_backed_target,
     ensure_update_safe,
+    find_account,
     normalize_static_site_permissions,
     plan_account_removal,
     provision_source_backed_project,
@@ -604,7 +604,7 @@ class _DeleteProgress:
                 f"The account {removal.username}, its home directory and the project record are "
                 "still there."
             )
-        elif _has_account(removal.username):
+        elif find_account(removal.username) is not None:
             lines.append(
                 f"The account {removal.username} still exists, but its files may be incomplete. "
                 "Keep the backup, because another delete saves only what is left."
@@ -622,14 +622,6 @@ class _DeleteProgress:
                 "site back."
             )
         return lines
-
-
-def _has_account(username: str) -> bool:
-    try:
-        pwd.getpwnam(username)
-    except KeyError:
-        return False
-    return True
 
 
 @contextmanager
@@ -910,10 +902,9 @@ def _warn_about_unreadable_logs(paths: list[Path], options: CommonOptions) -> No
         try:
             path.open("rb").close()
         except PermissionError:
-            print(
-                f"warning: you are not allowed to read {path}, so its lines do not appear here. "
-                "Become root to see them, for example with 'sudo -i'.",
-                file=sys.stderr,
+            warn(
+                f"you are not allowed to read {path}, so its lines do not appear here. "
+                "Become root to see them, for example with 'sudo -i'."
             )
         except OSError:
             pass  # tail says so.
@@ -963,8 +954,17 @@ def bootstrap_apache(
     additional_ips: list[str],
     admin_email: str | None,
 ) -> int:
-    flag = " --all" if mode_all else " --ip" if look_up_ip else ""
-    with ApacheChange(options, f"bootstrap-apache{flag}", None) as change:
+    # Complete, because a notice says to run it again.
+    command = ["bootstrap-apache"]
+    if mode_all:
+        command.append("--all")
+    if look_up_ip:
+        command.append("--ip")
+    for address in additional_ips:
+        command += ["--additional-ip", address]
+    if admin_email is not None:
+        command += ["--admin-email", admin_email]
+    with ApacheChange(options, shell_join(command), None) as change:
         result = run_bootstrap(
             settings=DeploySettings(),
             context=options.execution,

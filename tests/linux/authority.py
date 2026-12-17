@@ -93,10 +93,6 @@ class Authority:
         self.issue_seconds = 0.0
         self._ready.clear()
 
-    def lose_address(self, hostname: str) -> None:
-        """Make the DNS entry of a site wrong: nobody listens at this address."""
-        self._manage("add-a", {"host": f"{hostname}.", "addresses": ["127.0.0.9"]})
-
     def fail_dns(self, hostname: str) -> None:
         self._manage("set-servfail", {"host": f"{hostname}."})
 

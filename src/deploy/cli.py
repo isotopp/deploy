@@ -53,7 +53,7 @@ from .models import (
     project_path,
 )
 from .notices import NoticeBoard
-from .output import dump_json
+from .output import dump_json, warn
 from .project_store import ProjectStore
 from .runtime import ExecutionContext, RunMode, VerboseReporter
 from .settings import DeploySettings
@@ -524,10 +524,7 @@ def show_project(
                 print(f"{summary.name:<{name_width}}  {summary.project_type}")
         for summary in summaries:
             if summary.error is not None:
-                print(
-                    f"warning: invalid project record {summary.name}: {summary.error}",
-                    file=sys.stderr,
-                )
+                warn(f"invalid project record {summary.name}: {summary.error}")
             elif summary.source_has_credentials:
                 store.warn_about_credentials(summary.name)
         return 0
@@ -589,10 +586,9 @@ def export_project(
         written = write_export(files, context=options.execution, overwrite=overwrite)
     fragment_file = written.get(fragment_name)
     if fragment_content is not None and fragment_file is None:
-        print(
-            f"warning: {store.fragment_path(name)} was not exported, "
-            f"because a {project.project_type} project does not use a fragment",
-            file=sys.stderr,
+        warn(
+            f"{store.fragment_path(name)} was not exported, "
+            f"because a {project.project_type} project does not use a fragment"
         )
     if options.json_output:
         print(
