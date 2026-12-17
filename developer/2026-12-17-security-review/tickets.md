@@ -1,7 +1,7 @@
 # Tickets: security review
 
 Status: **approved** as a whole set on 2026-12-17; T-18
-retired by the operator the same day. Derived from the approved
+retired and T-15 extended by the operator the same day. Derived from the approved
 [user stories](user-stories.md) and the [security review](security-review.md).
 
 - Integration branch: `claude/security-review-deploy-helper-5f461f`
@@ -65,9 +65,9 @@ flowchart TB
   classDef done fill:#2da44e,stroke:#116329,color:#ffffff,stroke-width:1px
   classDef inflight fill:#f5b942,stroke:#7d4e00,color:#000000,stroke-width:4px
   classDef todo fill:#cf222e,stroke:#82071e,color:#ffffff,stroke-width:2px,stroke-dasharray:6 4
-  class T01,T05,T06 done
-  class T02,T03,T07 inflight
-  class T04,T08,T09,T10,T11,T12,T13,T14,T15,T16,T17,T19,T20,T21 todo
+  class T01,T02,T05,T06 done
+  class T03,T07,T08 inflight
+  class T04,T09,T10,T11,T12,T13,T14,T15,T16,T17,T19,T20,T21 todo
 ```
 
 🟢 done · 🔶 in flight · 🟥 not done
@@ -75,13 +75,13 @@ flowchart TB
 | Ticket | Prerequisites | Merge commit |
 |---|---|---|
 | 🟢 [T-01: Linux test group](#t-01) | none | `7cae630` |
-| 🔶 [T-02: Serve only the website](#t-02) | [T-01](#t-01) | |
+| 🟢 [T-02: Serve only the website](#t-02) | [T-01](#t-01) | `1c56b98` |
 | 🔶 [T-03: Keep root's Git out of site checkouts](#t-03) | [T-01](#t-01) | |
 | 🟥 [T-04: Change permissions as the site user](#t-04) | [T-01](#t-01) | |
 | 🟢 [T-05: Validate every field](#t-05) | none | `9a755f4` |
 | 🟢 [T-06: Show logs without a shell](#t-06) | none | `acc6863` |
 | 🔶 [T-07: Check imported projects](#t-07) | [T-05](#t-05) | |
-| 🟥 [T-08: Offer directory listings per site](#t-08) | [T-02](#t-02), [T-05](#t-05) | |
+| 🔶 [T-08: Offer directory listings per site](#t-08) | [T-02](#t-02), [T-05](#t-05) | |
 | 🟥 [T-09: Prepare the first release](#t-09) | [T-02](#t-02), [T-03](#t-03), [T-04](#t-04), [T-05](#t-05), [T-06](#t-06), [T-07](#t-07), [T-08](#t-08) | |
 | 🟥 [T-10: Keep Git credentials out of records](#t-10) | [T-05](#t-05) | |
 | 🟥 [T-11: Refuse clashes between sites](#t-11) | [T-05](#t-05), [T-07](#t-07) | |
@@ -338,9 +338,21 @@ A broken site cannot take the others down.
 - `apachectl configtest` runs before any kill, stop or restart. If it fails, all files are restored, Apache is left alone and its error is shown.
 - This holds for `create`, `adopt`, `import`, `restart`, `start`, `delete` and every `bootstrap-apache` mode.
 - A failed `create` says what it left behind, such as the new user, and how to remove it.
+- If Apache fails to start with a configuration that passed the check, the
+  previous files are restored and Apache is started again. `httpd -t` does not
+  find every error, such as overlapping `MDomain` names.
+- A rollback is loud, because a person has to act. `deploy` exits with an error
+  and ends with an `ACTION NEEDED` notice on stderr, also with `--json`. It names
+  the site, says whether the other sites are up, shows Apache's error and gives
+  the next step.
+- The notice also goes to the system log, and every later `deploy` command
+  repeats it until a restart succeeds. Output hidden by a script or Ansible must
+  not hide the problem.
+- If Apache does not start with the previous files either, the notice says first
+  that all sites are down.
 - The deliberate double restart stays.
 
-**Evidence:** Tests with a failing check compare all files before and after for each command. One `linux` test uses a broken custom fragment.
+**Evidence:** Tests with a failing check compare all files before and after for each command. `linux` tests use a broken custom fragment, and a configuration that passes `httpd -t` but does not start. Tests check the notice, its repetition and its removal.
 
 <a id="t-16"></a>
 
@@ -421,13 +433,6 @@ The documentation teaches the safe way and matches the tool.
 - The version is raised with `uv version` to 2.0.0, because bootstrap now requires an email address.
 
 **Evidence:** Every documented command is accepted by the parser; links are checked; the guide is reviewed against each criterion.
-
-## Open questions
-
-- Should T-15 also restore the previous files when Apache fails to *start*? The
-  maintainers of one server report, from the `mod_md` source, that overlapping
-  `MDomain` names are found only then and that `httpd -t` accepts them. Proposed:
-  yes, with a container test. Needs the operator's approval before T-15 starts.
 
 ## Notes
 
