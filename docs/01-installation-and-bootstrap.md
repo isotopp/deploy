@@ -169,11 +169,11 @@ Behavior:
 - copies `/etc/httpd` to `/etc/httpd.bak`, in place of an older copy
 - writes the managed baseline into `/etc/httpd`
 - puts everything back [if Apache refuses the new files](03-site-lifecycle.md#if-apache-refuses-a-change)
-- allows the status page only on the server itself. Add `--ip` or `--additional-ip` to
-  [allow other computers](#status-page). Without `--ip`, it needs no outside service.
 - lets the program `logrotate` move old logs to `/var/log/httpd/OLD` every night and keep them for
   30 days. Servers that used `--all` with version 1.1.0 or earlier
   [need one more command](06-upgrading-from-1.0.5.md#log-files).
+- allows the status page only on the server itself. Add `--ip` or `--additional-ip` to
+  [allow other computers](#status-page). Without `--ip`, it needs no outside service.
 
 Example:
 
@@ -216,7 +216,7 @@ For later versions, [step 1](06-upgrading-from-1.0.5.md#step-1-install-the-new-v
 [step 2](06-upgrading-from-1.0.5.md#step-2-hide-private-files) of that page are enough.
 Step 2 is needed because a new version of `deploy` does not change the Apache configuration
 on disk by itself. Version 2.0.0 needs your email address there once, and a restart of each
-`go` site.
+`static`, `wsgi` and `go` site.
 
 If you go back to an older version, `deploy restart` with that version removes
 `allow_dotfiles` and other settings that it does not know from the project record. Keep a

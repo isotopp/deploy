@@ -720,7 +720,7 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
                         unit, removal.username, options, force=force
                     )
             with reporter.step("save account") if reporter else _noop_context():
-                save_account(removal, options)
+                removal = save_account(removal, options)
             backup_archive = removal.archive
         except (BackupError, CommandExecutionError) as exc:
             if not force:

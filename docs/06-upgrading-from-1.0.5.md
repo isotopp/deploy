@@ -143,26 +143,36 @@ the server, not a name. [Status Page](01-installation-and-bootstrap.md#status-pa
 If `deploy` does not recognize the lines because you have edited them, it changes nothing and
 says what to write.
 
-### Go Sites
+### New Site Files
 
-From version 2.0.0 on, Apache refuses addresses such as `/.env` for `wsgi` and `go` sites
-too, because the application runs next to these files. For `wsgi` sites, the steps above are
-enough. Each `go` site also needs a new site file. Skip this with version 1.1.0, or if this
-command, which lists the records of `go` sites, prints nothing:
+From version 2.0.0 on, each `static`, `wsgi` and `go` site also needs a new site file. Until
+then, two protections are missing:
+
+- **`static` and `wsgi` sites:** somebody who broke into a site could replace its checkout with
+  a symbolic link to a directory of somebody else. If Apache can read that directory, it would
+  publish the files. The new site file prevents this.
+- **`go` sites:** Apache refuses addresses such as `/.env`, because the application runs next to
+  these files. For `wsgi` sites, the steps above already did this. If an application needs hidden
+  addresses, [allow them](04-site-types.md#hidden-addresses) for this site.
+
+Skip this with version 1.1.0. This command lists the records of these sites:
 
 ```sh
-grep -l '"type": "go_site"' /etc/projects/*
+grep -lE '"type": "(static|wsgi|go)_site"' /etc/projects/*
 ```
 
-Run this once for each of them, here with a site `wiki`. It restarts the site and Apache:
+Run this once for each of them, here with a site `wiki`. It restarts Apache, and the service of
+a `go` site:
 
 ```sh
 deploy restart wiki
 ```
 
-`deploy update` does not do this. Until you run the command, the site works as before and
-the application still gets all addresses. If an application needs hidden addresses,
-[allow them](04-site-types.md#hidden-addresses) for this site.
+`deploy update` does not do this. Until you run the command, the site works as before.
+
+If a `static` or `wsgi` site answers 403 to everything after this, look for a symbolic link in
+its home. [Links On The Way To The Checkout](04-site-types.md#links-on-the-way-to-the-checkout)
+says what to do.
 
 ### Log Files
 
@@ -616,7 +626,7 @@ for a private key, `chmod 700` for the home of a person.
 - **Directory listings are off.** A directory without `index.html` answers 403. For a
   download site, [turn them on](04-site-types.md#directory-listings), after step 2.
 - **Hidden files in hand-written sites answer 403**, from version 2.0.0 on. So do addresses
-  such as `/.env` in `wsgi` and `go` sites. See [step 2](#go-sites).
+  such as `/.env` in `wsgi` and `go` sites. See [step 2](#new-site-files).
 - **Apache's configuration is checked before Apache restarts**, from version 2.0.0 on. If it has a
   mistake, the command changes nothing and fails, and the other sites stay online. Before, all
   sites went down. The mistake can be old: Apache reads its files only when it starts. So check
@@ -636,7 +646,9 @@ for a private key, `chmod 700` for the home of a person.
 - **The status page of Apache** is for the server itself, from version 2.0.0 on. Sites no
   longer show it, and `/server-info` is gone. See [step 2](#status-page).
 - **Symbolic links to files of another user answer 403**, for example to a shared
-  directory for pictures. Copy the files into the site.
+  directory for pictures. Copy the files into the site. From version 2.0.0 on, this is also true
+  if the checkout itself is such a link, or a directory above it in the home. See
+  [Links On The Way To The Checkout](04-site-types.md#links-on-the-way-to-the-checkout).
 - **WSGI applications** see `/var/www/<hostname>` as `DOCUMENT_ROOT`, not the checkout.
   Apache serves only `/static` from the checkout.
 - **Git trees on this server** need at least one commit and their full history. To create
@@ -658,6 +670,7 @@ for a private key, `chmod 700` for the home of a person.
   [Limits Of Go Services](04-site-types.md#limits-of-go-services).
 - **`delete` makes better backups**, from version 2.0.0 on: in `/var/backups/deploy`, for root
   only, with the checkout, and never in place of an older one. It takes the site offline first.
+  It does not save what a symbolic link in the home leads to, and says so if the checkout is one.
   If the backup fails, the account and its home stay, even with `--force`. See
   [Delete](03-site-lifecycle.md#delete).
 - **Names in use are refused.** `create` no longer replaces a project of the same name, and

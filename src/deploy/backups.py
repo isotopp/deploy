@@ -21,6 +21,7 @@ from pathlib import Path
 from .errors import BackupError
 from .runner import CommandRunner
 from .runtime import RunMode, shell_join
+from .site_paths import follow_links_of_root
 
 BACKUP_DIRECTORY = Path("/var/backups/deploy")
 MAIL_DIRECTORY = Path("/var/spool/mail")
@@ -51,16 +52,25 @@ def _partial(archive: Path) -> Path:
 
 
 def paths_of_account(homes: Iterable[Path], username: str) -> tuple[Path, ...]:
-    """Return what exists of `homes` and the mailbox, without paths inside another one."""
+    """Return what exists of `homes` and the mailbox, without paths inside another one.
+
+    If root has linked a home to another place, both are returned, because tar saves a link as
+    a link. A link that the site can have made is returned without its target.
+    """
     found: list[Path] = []
     for home in homes:
         home = Path(os.path.normpath(home))
-        if not home.is_absolute() or not os.path.lexists(home) or home in found:
+        if not home.is_absolute():
             continue
-        found.append(home)
-        # tar saves a link as a link.
-        if home.is_symlink() and home.resolve() not in found:
-            found.append(home.resolve())
+        directory = follow_links_of_root(home.parent)
+        if directory.is_symlink():
+            # What comes after a link of the site would be in a place that the site chose.
+            found.append(directory)
+        elif home.is_symlink():
+            found += [home, follow_links_of_root(home)]
+        else:
+            found.append(home)
+    found = [path for path in dict.fromkeys(found) if os.path.lexists(path)]
     mailbox = MAIL_DIRECTORY / username
     if mailbox.is_file() and mailbox.stat().st_size > 0:
         found.append(mailbox)
@@ -69,14 +79,24 @@ def paths_of_account(homes: Iterable[Path], username: str) -> tuple[Path, ...]:
 
 def users_sharing(paths: Sequence[Path], username: str) -> list[str]:
     """Return other accounts whose home `userdel` would remove with this one."""
-    real = [path.resolve() for path in paths]
+    mine = _with_real_paths(paths)
     return [
         user.pw_name
         for user in pwd.getpwall()
         if user.pw_name != username
         and user.pw_dir.startswith("/")
-        and any(Path(user.pw_dir).resolve().is_relative_to(path) for path in real)
+        # As written too: the site may have replaced a home inside its own one with a link.
+        and any(
+            home.is_relative_to(path)
+            for home in _with_real_paths([Path(os.path.normpath(user.pw_dir))])
+            for path in mine
+        )
     ]
+
+
+def _with_real_paths(paths: Sequence[Path]) -> list[Path]:
+    """Add where links of root lead. A site must not decide what is compared."""
+    return [*paths, *(follow_links_of_root(path) for path in paths)]
 
 
 def removal_hazard(paths: Sequence[Path]) -> str | None:
@@ -98,10 +118,7 @@ def removal_hazard(paths: Sequence[Path]) -> str | None:
 def _holds_backups(paths: Sequence[Path]) -> bool:
     places = (BACKUP_DIRECTORY, BACKUP_DIRECTORY.resolve())
     return any(
-        place.is_relative_to(home)
-        for path in paths
-        for home in (path, path.resolve())
-        for place in places
+        place.is_relative_to(home) for home in _with_real_paths(paths) for place in places
     )
 
 
@@ -110,7 +127,7 @@ def _mounts_below(paths: Sequence[Path]) -> list[str]:
         lines = os.fsdecode(MOUNTS.read_bytes()).splitlines()
     except FileNotFoundError:
         return []  # Not Linux, so this is a preview.
-    real = [path.resolve() for path in paths]
+    real = [follow_links_of_root(path) for path in paths]
     points = (
         # The kernel writes spaces, tabs, newlines and backslashes as octal codes.
         re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), line.split(" ")[4])
@@ -137,7 +154,8 @@ def prepare_backup_directory() -> None:
                 raise BackupError(
                     f"cannot keep a backup in {BACKUP_DIRECTORY}, because others than root can "
                     f"change {path}. If that is a mistake, run: "
-                    f"chown root {path} && chmod go-w {path}"
+                    f"{shell_join(['chown', 'root', str(path)])} && "
+                    f"{shell_join(['chmod', 'go-w', str(path)])}"
                 )
     except OSError as exc:
         raise BackupError(f"cannot create {BACKUP_DIRECTORY}: {exc}") from exc

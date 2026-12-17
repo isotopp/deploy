@@ -4,7 +4,7 @@ import os
 import pwd
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .accounts import refuse_system_account
@@ -41,6 +41,7 @@ from .models import DeployProject, GoSiteProject, StaticSiteProject, WsgiSitePro
 from .ownership import return_root_owned_files
 from .runner import CommandRunner, OutputLimit
 from .runtime import RunMode, shell_join
+from .site_paths import follow_links_of_root
 from .source_bundle import (
     SourceBackedProject,
     bundle_path_for,
@@ -269,17 +270,23 @@ def return_old_root_files(project: DeployProject, options: CommonOptions) -> Non
             f"warning: {str(path)!r} belongs to root and only root can read it; left unchanged",
             file=sys.stderr,
         )
-
     _warn_about_more_paths(len(left_alone))
+
 
 @dataclass(frozen=True)
 class AccountRemoval:
     """An account that `delete` may remove, after it saved `paths` in `archive`."""
 
-    username: str
+    project: SourceBackedProject
     paths: tuple[Path, ...]
     record: Path
     archive: Path
+    # What the operator must know about the backup.
+    warnings: tuple[str, ...] = ()
+
+    @property
+    def username(self) -> str:
+        return self.project.username
 
 
 def account_paths(project: SourceBackedProject) -> tuple[Path, ...]:
@@ -289,9 +296,27 @@ def account_paths(project: SourceBackedProject) -> tuple[Path, ...]:
     account = _find_account(project.username)
     if account is None:
         return (home,)
-    # With --home, the account has another home. Legacy records may have a checkout elsewhere.
-    homes = (home, Path(account.pw_dir), home / project.project_dir)
+    # With --home, the account has another home.
+    homes = [home, Path(account.pw_dir)]
+    if project.project_dir.startswith("/"):
+        # A legacy record, which may put the checkout outside the home.
+        homes.append(Path(project.project_dir))
     return paths_of_account(homes, project.username)
+
+
+def _checkout_not_saved(project: SourceBackedProject, paths: tuple[Path, ...]) -> list[str]:
+    """Warn if `paths` have only a link to the checkout."""
+    home = source_backed_home(project)
+    assert home is not None
+    checkout = home / project.project_dir
+    for path in (*reversed(checkout.parents), checkout):
+        inside = any(saved in path.parents for saved in paths)
+        if path.is_symlink() and (inside or follow_links_of_root(path).is_symlink()):
+            return [
+                f"{path} is a symbolic link to {os.readlink(path)!r}. A backup contains only the "
+                "link. deploy leaves alone what it leads to, because the site may have made it"
+            ]
+    return []
 
 
 def plan_account_removal(
@@ -327,7 +352,8 @@ def plan_account_removal(
         return None, [
             f"refusing to delete unmanaged user {username}: deploy did not create this account, "
             "which may have files that do not belong to the site. Check it first. "
-            f"{manual_removal_advice(username, paths)}"
+            f"{manual_removal_advice(username, paths)}",
+            *(_checkout_not_saved(project, paths) if account is not None else []),
         ]
     if live and account is None:
         return None, [
@@ -340,24 +366,33 @@ def plan_account_removal(
         return None, [
             f"refusing to delete unmanaged user {username}: gecos {account.pw_gecos!r} does not "
             f"match {managed_user_gecos(project.hostname)!r}. Check the account first. "
-            f"{manual_removal_advice(username, paths)}"
+            f"{manual_removal_advice(username, paths)}",
+            *_checkout_not_saved(project, paths),
         ]
     if live:
         hazard = removal_hazard(paths)
         if hazard is not None:
             raise BackupError(hazard)
         prepare_backup_directory()
-    return AccountRemoval(username, paths, record, new_archive_path(username)), []
+    return AccountRemoval(project, paths, record, new_archive_path(username)), []
 
 
-def save_account(removal: AccountRemoval, options: CommonOptions) -> None:
-    """Write the archive. The services of the site must be stopped by now."""
+def save_account(removal: AccountRemoval, options: CommonOptions) -> AccountRemoval:
+    """Write the archive and return what it contains. The site's services must be stopped."""
     if options.execution.mode is RunMode.LIVE:
         wait_for_processes(removal.username)
+        # Look again, because the site could exchange its directories until now.
+        paths = account_paths(removal.project)
+        hazard = removal_hazard(paths)
+        if hazard is not None:
+            raise BackupError(hazard)
+        warnings = tuple(_checkout_not_saved(removal.project, paths))
+        removal = replace(removal, paths=paths, warnings=warnings)
     # With the record, the archive also says how the site was set up.
     write_archive(
         CommandRunner(options.execution), (*removal.paths, removal.record), removal.archive
     )
+    return removal
 
 
 def remove_saved_account(removal: AccountRemoval, options: CommonOptions) -> list[str]:
@@ -371,11 +406,20 @@ def remove_saved_account(removal: AccountRemoval, options: CommonOptions) -> lis
             f"command failed with exit code {result.returncode}: {shell_join(command)}. The backup "
             f"is complete: {removal.archive}"
         )
-    left = [path for path in removal.paths if os.path.lexists(path)]
+    left = [
+        path
+        for path in removal.paths
+        # A link of the site has its own warning.
+        if os.path.lexists(path) and not follow_links_of_root(path).is_symlink()
+    ]
     return [
-        f"{path} was not removed and belongs to no account now. Everything in it is saved in "
-        f"{removal.archive}. If you do not need it here, run: rm -rf --one-file-system {path}"
-        for path in left
+        *removal.warnings,
+        *(
+            f"{path} was not removed and belongs to no account now. Everything in it is saved in "
+            f"{removal.archive}. If you do not need it here, run: "
+            f"{shell_join(['rm', '-rf', '--one-file-system', str(path)])}"
+            for path in left
+        ),
     ]
 
 

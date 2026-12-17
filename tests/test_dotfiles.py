@@ -41,8 +41,12 @@ RECORDS = {
 # Every line of the site file that Apache reads, without and with the option.
 SITES = {
     "wsgi": (
-        [f"Use PyApp {HOSTNAME} app /home/app/checkout app app"],
         [
+            f"Define check-links-{HOSTNAME} /home/app",
+            f"Use PyApp {HOSTNAME} app /home/app/checkout app app",
+        ],
+        [
+            f"Define check-links-{HOSTNAME} /home/app",
             f"Define allow-dotfiles-{HOSTNAME}",
             f"Use PyApp {HOSTNAME} app /home/app/checkout app app",
         ],
