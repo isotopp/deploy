@@ -165,7 +165,7 @@ If Apache refuses a change or does not start, `error` also has an object `apache
 | `type` | Meaning |
 |---|---|
 | `usage` | The arguments are wrong. Exit status 2. |
-| `interrupted` | Ctrl-C. Exit status 130. |
+| `interrupted` | Ctrl-C (exit status 130), SIGTERM (143) or a lost connection (129). The notes say what is true now. |
 | `root_required` | The command needs root. Nothing was changed. |
 | `project_not_found` | There is no such project, or no such file to import. |
 | `project_validation` | A value is not allowed, in an option or in a project record. |
@@ -202,9 +202,13 @@ does not undo other steps, such as a new account. First correct what the message
   `deploy restart <name>` instead.
 - **`delete`:** run it again. It removes the project record last, so this works until everything
   is gone. [Delete](03-site-lifecycle.md#delete) explains what is saved, and when.
-- **`create`:** the message says what is left, such as the account, and has the command that
-  removes it. Do that, then run `create` again. If it says that the project exists already, the
-  site is complete, so run `deploy restart <name>` instead.
+- **`create`:** the message says what this command has made, such as the account, and has the
+  command that removes it. Do that, then run `create` again. If it says that the project exists
+  already, the site is complete, so run `deploy restart <name>` instead.
+
+After Ctrl-C or a lost connection, read the message first. If it says that the change is
+complete, the site is set up and stays, and there is nothing to repeat or to remove. See
+[Interruptions](03-site-lifecycle.md#interruptions).
 
 Removing an account deletes all its files. So before you do it by hand, make sure that `deploy`
 made it for this site. The output of this command must contain `Website owner`, followed by the host name of the

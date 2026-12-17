@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .credentials import hide_credentials
 from .errors import ApacheConfigError, CommandExecutionError, DeployError
+from .signals import Interruption
 
 ISSUES = "https://github.com/isotopp/deploy/issues"
 NOT_UNDONE = "What deploy did before this error was not undone."
@@ -52,7 +53,7 @@ def describe_error(error: BaseException, *, changing: bool) -> ErrorReport:
         unfinished = True
     elif isinstance(error, KeyboardInterrupt):
         kind, message = "interrupted", str(error) or "stopped by Ctrl-C"
-        unfinished = True
+        unfinished = not (isinstance(error, Interruption) and error.explained)
     else:
         kind = "internal"
         message = f"this is a bug in deploy: {type(error).__name__}: {error}"

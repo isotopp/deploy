@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import pwd
 import sys
 from collections.abc import Generator
@@ -19,7 +20,12 @@ from .clashes import (
     release_site_file,
     site_content,
 )
-from .command_common import CommonOptions, prepare_project_for_adopt, prepare_project_for_create
+from .command_common import (
+    CommonOptions,
+    default_home,
+    prepare_project_for_adopt,
+    prepare_project_for_create,
+)
 from .credentials import hide_credentials
 from .errors import (
     ApacheConfigError,
@@ -49,8 +55,11 @@ from .service_units import (
     unit_left_alone_warning,
 )
 from .settings import DeploySettings
+from .signals import Interruption, SignalGuard
 from .source_backed import (
     GIT_ENVIRONMENT,
+    AccountRemoval,
+    MadeByCreate,
     account_paths,
     ensure_adoptable_source_backed_target,
     ensure_fresh_source_backed_target,
@@ -192,8 +201,9 @@ def create_project(project: DeployProject, options: CommonOptions) -> int:
         with reporter.step("check apache config") if reporter else _noop_context():
             with ApacheChange(options, _create_command(project), project.name) as change:
                 change.check()
-    with _telling_what_is_left(project, options):
-        return _create_checked_project(project, options, fragment, clash_warnings)
+    made = MadeByCreate()
+    with _telling_what_is_left(project, options, made):
+        return _create_checked_project(project, options, fragment, clash_warnings, made)
 
 
 def _create_command(project: DeployProject) -> str:
@@ -201,26 +211,35 @@ def _create_command(project: DeployProject) -> str:
 
 
 @contextmanager
-def _telling_what_is_left(project: DeployProject, options: CommonOptions) -> Generator[None]:
+def _telling_what_is_left(
+    project: DeployProject, options: CommonOptions, made: MadeByCreate
+) -> Generator[None]:
     try:
         yield
     except ApacheConfigError:
         raise  # Its notice says it.
     except (Exception, KeyboardInterrupt) as exc:
-        for line in _left_by_create(project, options):
+        for line in _left_by_create(project, options, made):
             exc.add_note(line)
         raise
 
 
-def _left_by_create(project: DeployProject, options: CommonOptions) -> list[str]:
-    """Look for what a failed `create` made. Before it, none of this existed."""
+def _left_by_create(
+    project: DeployProject, options: CommonOptions, made: MadeByCreate
+) -> list[str]:
+    """Say how to remove what this failed `create` has made.
+
+    Never name what another command has made, or a site that has a record: it may be online.
+    """
     if options.execution.mode is not RunMode.LIVE or not isinstance(
         project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)
     ):
         return []
+    if os.path.lexists(options.project_dir / project.name):
+        return []
     things: list[str] = []
     commands: list[str] = []
-    if isinstance(project, GoSiteProject):
+    if isinstance(project, GoSiteProject) and made.unit:
         unit, unit_path = go_site_service_unit_name(project), go_site_service_unit_path(project)
         if unit_path.exists():
             things.append(f"the service {unit}")
@@ -229,11 +248,8 @@ def _left_by_create(project: DeployProject, options: CommonOptions) -> list[str]
                 shell_join(["rm", str(unit_path)]),
                 "systemctl daemon-reload",
             ]
-    try:
-        account_home = pwd.getpwnam(project.username).pw_dir
-    except KeyError:
-        pass
-    else:
+    if made.account:
+        account_home = default_home(project.username)
         things.append(f"the account {project.username} with its files in {account_home}")
         commands.append(shell_join(["userdel", "-r", project.username]))
         if project.home is not None and project.home != account_home:
@@ -252,10 +268,11 @@ def _create_checked_project(
     options: CommonOptions,
     fragment: str | None,
     clash_warnings: list[str],
+    made: MadeByCreate,
 ) -> int:
     reporter = options.execution.reporter
     with reporter.step("provision source-backed project") if reporter else _noop_context():
-        provision_source_backed_project(project, options)
+        provision_source_backed_project(project, options, made)
     store = ProjectStore(options.project_dir, context=options.execution)
     fragment_file: Path | None = None
     systemd_unit_file: Path | None = None
@@ -264,6 +281,7 @@ def _create_checked_project(
             _build_go_site_binary(project, options)
         with reporter.step("write go systemd unit") if reporter else _noop_context():
             systemd_unit_file = _write_go_site_systemd_unit(project, options)
+            made.unit = True
         with reporter.step("enable and start go service") if reporter else _noop_context():
             _enable_and_start_go_site_service(project, options)
     with ApacheChange(
@@ -271,7 +289,7 @@ def _create_checked_project(
         _create_command(project),
         project.name,
         fragment=options.config_file if fragment is not None else None,
-        left_behind=lambda: _left_by_create(project, options),
+        left_behind=lambda: _left_by_create(project, options, made),
     ) as change:
         if fragment is not None:
             with reporter.step("store custom fragment") if reporter else _noop_context():
@@ -595,7 +613,13 @@ def _delete_invalid_project(
             "Apache site file not removed, because the record has no usable hostname; "
             f"check {options.apache_sites_dir} manually"
         )
-    with ApacheChange(options, f"delete {name}", name, force=force) as change:
+    with ApacheChange(
+        options, f"delete {name}", name, force=force,
+        when_interrupted=lambda: [
+            f"The record and the Apache file of project {name} are removed.",
+            f"Next step: look after the rest yourself. {warnings[0]}.",
+        ],
+    ) as change:  # fmt: skip
         with reporter.step("delete project metadata") if reporter else _noop_context():
             project_file = store.delete(name)
             fragment_file = store.delete_fragment(name)
@@ -648,6 +672,86 @@ def _kept_account_warning(project: DeployProject, reason: Exception) -> str:
     )
 
 
+@dataclass
+class _DeleteProgress:
+    """How far a `delete` has come, to say what is true if somebody interrupts it."""
+
+    project: DeployProject
+    removal: AccountRemoval | None
+    options: CommonOptions
+    # After the step that removes the site from Apache.
+    offline: bool = False
+    apache_restarted: bool = True
+    removes_service: bool = False
+    archive: Path | None = None
+    removes_account: bool = False
+
+    def explain(self) -> list[str]:
+        name, removal = self.project.name, self.removal
+        record = self.options.project_dir / name
+        if not os.path.lexists(record):
+            return [f"Site {name} is deleted, and nothing is left to do."]
+        lines = [
+            f"Now site {name} is offline."
+            if self.apache_restarted
+            else f"Now site {name} is not in Apache's files any more, but Apache was not restarted."
+        ]
+        again = f"'deploy delete {name}'"
+        if self.archive is not None:
+            lines.append(f"Its backup is complete: {self.archive}.")
+        if removal is None:
+            lines.append("The project record is still there.")
+        elif not self.removes_account:
+            lines.append(
+                f"The account {removal.username}, its home directory and the project record are "
+                "still there."
+            )
+        elif _has_account(removal.username):
+            lines.append(
+                f"The account {removal.username} still exists, but its files may be incomplete. "
+                "Keep the backup, because another delete saves only what is left."
+            )
+        else:
+            lines.append(
+                f"The account {removal.username} is gone, but the project record is still there. "
+                f"Files may be left in {', '.join(map(str, removal.paths))}."
+            )
+        if self.removes_service or self.removes_account:
+            lines.append(f"Next step: run {again} again to finish.")
+        else:
+            lines.append(
+                f"Next step: run {again} again to finish, or 'deploy restart {name}' to bring the "
+                "site back."
+            )
+        return lines
+
+
+def _has_account(username: str) -> bool:
+    try:
+        pwd.getpwnam(username)
+    except KeyError:
+        return False
+    return True
+
+
+@contextmanager
+def _explaining_interruptions(
+    progress: _DeleteProgress, options: CommonOptions
+) -> Generator[None]:
+    """Also a lost connection ends `delete` with an explanation, and without half a backup."""
+    signals = SignalGuard()
+    if options.execution.mode is RunMode.LIVE:
+        signals.install()
+    try:
+        yield
+    except Interruption as stop:
+        if progress.offline and not stop.explained:
+            stop.explain(progress.explain())
+        raise
+    finally:
+        signals.uninstall()
+
+
 def delete_project(name: str, options: CommonOptions, *, force: bool = False) -> int:
     reporter = options.execution.reporter
     check_project_name(name)
@@ -667,7 +771,6 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
     unit = inspect_service_unit(project, options) if isinstance(project, GoSiteProject) else None
     content = site_content(project, options)
     record = (options.project_dir / name).absolute()
-    warnings: list[str] = []
     with reporter.step("plan account removal") if reporter else _noop_context():
         try:
             removal, removal_warnings = plan_account_removal(
@@ -678,9 +781,33 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
                 raise BackupError(f"cannot delete {name}: {exc}. Nothing was changed.") from exc
             removal, removal_warnings = None, [_kept_account_warning(project, exc)]
 
+    progress = _DeleteProgress(project, removal, options)
+    with _explaining_interruptions(progress, options):
+        return _delete_planned_project(
+            project, unit, content, removal_warnings, progress, options, force=force
+        )
+
+
+def _delete_planned_project(
+    project: DeployProject,
+    unit: ServiceUnit | None,
+    content: str,
+    removal_warnings: list[str],
+    progress: _DeleteProgress,
+    options: CommonOptions,
+    *,
+    force: bool,
+) -> int:
+    reporter = options.execution.reporter
+    name, removal = project.name, progress.removal
+    store = ProjectStore(options.project_dir, context=options.execution)
+    warnings: list[str] = []
     # First take the site offline, so that its data no longer changes. All of this can be undone
     # with `deploy restart`.
-    with ApacheChange(options, f"delete {name}", name, force=force) as change:
+    change = ApacheChange(
+        options, f"delete {name}", name, force=force, when_interrupted=progress.explain
+    )
+    with change:
         with reporter.step("delete apache site file") if reporter else _noop_context():
             deleted_site_file, site_warnings = release_site_file(
                 name, project.hostname, options, content=content
@@ -696,6 +823,8 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
             apache_warnings = change.check()
         with reporter.step("restart httpd") if reporter else _noop_context():
             apache_warnings += change.restart()
+        progress.apache_restarted = not change.leave_apache_alone
+    progress.offline = True
     with reporter.step("remove old git safe directories") if reporter else _noop_context():
         safe_directory_warnings = remove_old_safe_directories(project, options, force=force)
     warnings.extend([*site_warnings, *tls_warnings, *apache_warnings, *safe_directory_warnings])
@@ -707,6 +836,7 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
     if unit is not None and unit.system_path is not None:
         # The unit must go first, because systemctl could reach the service that it hides.
         assert isinstance(project, GoSiteProject)
+        progress.removes_service = True
         deleted_unit_file, service_warnings = _delete_go_site_service(
             project, unit, options, force=force
         )
@@ -721,7 +851,7 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
                     )
             with reporter.step("save account") if reporter else _noop_context():
                 save_account(removal, options)
-            backup_archive = removal.archive
+            backup_archive = progress.archive = removal.archive
         except (BackupError, CommandExecutionError) as exc:
             if not force:
                 failure = BackupError(str(exc))
@@ -742,6 +872,7 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
 
     # From here on, nothing can be undone without the archive.
     if isinstance(project, GoSiteProject) and unit is not None:
+        progress.removes_service = True
         with reporter.step("delete go service") if reporter else _noop_context():
             deleted_unit_file, unit_warnings = _delete_go_site_service(
                 project, unit, options, force=force
@@ -749,6 +880,7 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
         service_warnings += unit_warnings
     warnings.extend(service_warnings)
     if removal is not None:
+        progress.removes_account = True
         with reporter.step("remove account") if reporter else _noop_context():
             try:
                 warnings.extend(remove_saved_account(removal, options))

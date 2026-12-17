@@ -143,7 +143,17 @@ def ensure_adoptable_source_backed_target(project: DeployProject, options: Commo
         )
 
 
-def provision_source_backed_project(project: DeployProject, options: CommonOptions) -> None:
+@dataclass
+class MadeByCreate:
+    """What this process has made itself. Only this may be removed if `create` fails."""
+
+    account: bool = False
+    unit: bool = False
+
+
+def provision_source_backed_project(
+    project: DeployProject, options: CommonOptions, made: MadeByCreate
+) -> None:
     if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
         return
 
@@ -156,6 +166,7 @@ def provision_source_backed_project(project: DeployProject, options: CommonOptio
     bundle = bundle_path_for(project)
     branch = require_source_branch(project, options) if bundle is not None else None
     runner.run(["useradd", "-m", "-c", managed_user_gecos(project.hostname), project.username])
+    made.account = True
     runner.run(["mkdir", "-p", str(home_path)])
     # The home is new, so the site user has had no chance to change anything in it.
     runner.run(["chown", f"{project.username}:{project.username}", str(home_path)])

@@ -5,7 +5,7 @@ from __future__ import annotations
 import signal
 import sys
 import threading
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager, suppress
 from types import FrameType
 from typing import Any
@@ -18,6 +18,13 @@ class Interruption(KeyboardInterrupt):
         name = "Ctrl-C" if number == signal.SIGINT else signal.Signals(number).name
         super().__init__(f"stopped by {name}")
         self.number = number
+        self.explained = False
+
+    def explain(self, lines: Sequence[str]) -> None:
+        """Say what is true now, instead of the general words about a failed command."""
+        for line in lines:
+            self.add_note(line)
+        self.explained = True
 
 
 class SignalGuard:

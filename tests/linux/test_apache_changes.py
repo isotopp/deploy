@@ -337,6 +337,26 @@ def test_every_failed_create_says_what_is_left(server) -> None:
     assert not Path("/srv/shop").exists()
 
 
+def test_a_failed_create_never_advises_to_remove_the_account_of_another_one(
+    server, systemctl, source_repository
+) -> None:
+    source = source_repository({"index.html": "hello\n"})
+    create = (
+        "create", "static", "blog", "--hostname", "blog.example.net", "--source-type",
+        "local_git", "--source", str(source.path), "--username", "blog",
+    )  # fmt: skip
+    # Both have passed their first checks when the lock lets them go on.
+    with (STATE / "lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        processes = [deploy_in_background(systemctl, *create) for _ in range(2)]
+        time.sleep(3)
+    errors = [process.communicate(timeout=60)[1] for process in processes]
+
+    assert sorted(process.returncode for process in processes) == [0, 1]
+    assert (PROJECTS / "blog").exists() and pwd.getpwnam("blog").pw_dir == "/home/blog"
+    assert "userdel" not in "".join(errors)
+
+
 def test_a_create_on_a_broken_server_makes_no_account(server, source_repository) -> None:
     source = source_repository({"index.html": "hello\n"})
     write(BROKEN, "Typo on\n")
@@ -734,17 +754,49 @@ def test_a_signal_before_the_restart_puts_the_files_back(
     succeed(server(*CREATE))
 
 
-def test_a_signal_during_the_restart_waits_until_apache_is_in_order(server, systemctl) -> None:
-    calls = len(systemctl.calls())
-    process = deploy_in_background(systemctl, *CREATE)
-    wait_until(lambda: "restart httpd.service" in systemctl.calls()[calls:])
+def prepare_interruption(command: str, source_repository) -> list[str]:
+    """Return the arguments of a command that succeeds."""
+    if command == "create":
+        source = source_repository({"index.html": "hello\n"})
+        return [
+            "create", "static", "blog", "--hostname", "blog.example.net", "--source-type",
+            "local_git", "--source", str(source.path), "--username", "blog",
+        ]  # fmt: skip
+    return prepare_for(command)
 
-    os.killpg(process.pid, signal.SIGHUP)
-    _, errors = process.communicate(timeout=30)
 
-    assert process.returncode == 128 + signal.SIGHUP
-    assert [call for call in systemctl.calls()[calls:] if call in RESTARTED] == RESTARTED
-    assert (PROJECTS / "moved").exists() and "not undone" in errors
+@pytest.mark.parametrize(
+    ("command", "number"),
+    [("create", signal.SIGINT), ("create", signal.SIGTERM), ("adopt", signal.SIGHUP),
+     ("import", signal.SIGINT), ("restart", signal.SIGINT), ("start", signal.SIGINT)],
+)  # fmt: skip
+def test_a_signal_during_the_restart_keeps_the_complete_site(
+    server, systemctl, source_repository, command, number
+) -> None:
+    arguments = prepare_interruption(command, source_repository)
+    verb = "start httpd.service" if command == "start" else "restart httpd.service"
+    script = systemctl.directory / "systemctl"
+    # Apache is being started at this moment. The operator presses Ctrl-C, for example.
+    script.write_text(
+        f"{script.read_text('utf-8')}"
+        f'[ "$*" != "{verb}" ] || [ -e {script}.sent ] || '
+        f"{{ touch {script}.sent; kill -{number} $PPID; sleep 0.2; }}\n",
+        encoding="utf-8",
+    )
+
+    result = server("--json", *arguments, cwd="/root")
+
+    assert result.returncode == 128 + number
+    site = {"create": "blog", "adopt": "site", "import": "moved"}.get(command, "good")
+    assert (PROJECTS / site).exists()
+    notes = " ".join(json.loads(result.stdout)["error"]["notes"])
+    assert f"site {site} is set up and stays" in notes and "Next step: " in notes
+    for wrong in ("not undone", "left", "userdel", "back as they were", "ACTION NEEDED"):
+        assert wrong not in notes + result.stderr, wrong
+    if command == "create":
+        assert pwd.getpwnam("blog").pw_dir == "/home/blog"
+    # Apache was restarted completely before the command ended.
+    assert systemctl.calls()[-1] == "--no-pager status httpd.service"
 
 
 def test_a_killed_command_is_reported_by_the_next_one(

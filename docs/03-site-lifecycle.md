@@ -115,7 +115,7 @@ If the site that you are deleting is itself the problem, `deploy delete <name>` 
 
 ### Interruptions
 
-If you press Ctrl-C or lose the connection before Apache restarts, `deploy` puts the old files back. If it happens during the restart, `deploy` finishes the restart first, which takes some seconds. Then it stops, and the change stays.
+If you press Ctrl-C or lose the connection before Apache restarts, `deploy` puts the old files back. If it happens during the restart, `deploy` finishes the restart first, which takes some seconds. Then it stops, and the change stays: the site is set up, and you need not repeat the command. The message says so, and has the next step. `delete` has more steps after the restart, so see [below](#if-delete-stops-halfway).
 
 If `deploy` is killed with `kill -9`, or the server loses power, nothing can be put back. Each file is then either old or new, never half written. After `kill -9` or a restart of the server, the next `deploy` command of root says so.
 
@@ -482,7 +482,14 @@ For `go` sites, `delete` also removes the service and its `.before-confine` file
 4. Write the backup and read it back.
 5. Remove the service, the account with its home, and at last the project record.
 
-If a later step fails, `delete` stops. Up to step 4, all data is still there, but the site is offline. The message says what to do. Then run `deploy delete <name>` again, or bring the site back with `deploy restart <name>`. A repeated `delete` makes another complete backup, so look for superfluous ones afterwards.
+### If Delete Stops Halfway
+
+If step 3, 4 or 5 fails, or you press Ctrl-C, `delete` stops. The site is offline then. The message says what is still there and what to do:
+
+- **Up to step 4**, all data is still there. Run `deploy delete <name>` again, or bring the site back with `deploy restart <name>`.
+- **In step 5**, the backup is complete, and the service or files of the account may be gone. Run `deploy delete <name>` again to finish.
+
+A repeated `delete` makes another backup of what is there then. So keep the first one until you have looked into both.
 
 The usual reasons for a failed backup:
 

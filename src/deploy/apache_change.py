@@ -24,7 +24,7 @@ from .output import printable
 from .runner import CommandResult, CommandRunner, OutputLimit
 from .runtime import RunMode, shell_join
 from .settings import DeployPaths
-from .signals import SignalGuard
+from .signals import Interruption, SignalGuard
 
 SERVICE = "httpd.service"
 CHECK_LIMIT = OutputLimit(size=1_000_000, seconds=120, whole=True)
@@ -206,11 +206,14 @@ class ApacheChange:
         fragment: Path | None = None,
         force: bool = False,
         left_behind: Callable[[], list[str]] | None = None,
+        when_interrupted: Callable[[], list[str]] | None = None,
     ) -> None:
         """`command` is what to type after `deploy`, to repeat it.
 
         `fragment` is the file with the operator's own Apache lines. `force` goes on if the
         problem is not from this change. `left_behind` describes what stays after a failure.
+        `when_interrupted` describes what is true if a signal stops the command after the change
+        has taken effect. Without it, the site is complete then.
         """
         self.options = options
         self.command = command
@@ -218,6 +221,9 @@ class ApacheChange:
         self.fragment = fragment.absolute() if fragment is not None else None
         self.force = force
         self.left_behind = left_behind
+        self.when_interrupted = when_interrupted or self._site_is_complete
+        # The new configuration stays from now on.
+        self.settled = False
         self.service = ApacheService(options)
         self.live = self.service.live
         self.files = options.execution.saved_files
@@ -250,7 +256,23 @@ class ApacheChange:
             self.board.end()
             self.signals.uninstall()
         if error is None:
+            self._raise_held()
+        elif isinstance(error, Interruption) and self.settled and not error.explained:
+            error.explain(self.when_interrupted())
+
+    def _raise_held(self) -> None:
+        try:
             self.signals.raise_held()
+        except Interruption as stop:
+            if self.settled:
+                stop.explain(self.when_interrupted())
+            raise
+
+    def _site_is_complete(self) -> list[str]:
+        return [
+            f"The change is complete: site {self.site} is set up and stays, and Apache runs.",
+            f"Next step: nothing has to be repeated. 'deploy show {self.site}' shows the site.",
+        ]
 
     def _put_back_after(self, error: BaseException) -> None:
         """Something else went wrong before Apache was touched, such as a full disk."""
@@ -365,6 +387,7 @@ class ApacheChange:
                 return self._undo_failed_start(failure)
             if self.live:
                 self.files.forget()
+                self.settled = True
                 # A start of a running Apache loads nothing, so it proves nothing.
                 if loads:
                     self.board.clear()
@@ -439,7 +462,7 @@ class ApacheChange:
         )
         self.board.raise_incident(incident)
         self.files.forget()
-        self.leave_apache_alone = True
+        self.leave_apache_alone = self.settled = True
         running = (
             f"Apache still runs with the old one and knows {self.site}, until you restart it"
             if incident.sites == UP
