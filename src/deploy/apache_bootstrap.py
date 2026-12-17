@@ -270,6 +270,28 @@ def macros_conf_content() -> str:
     </LocationMatch>
 </Macro>
 
+# Let visitors list the directories below $docroot that have no index.html.
+# Use it after ServeFiles, whose Options it extends. Apache leaves out names that it
+# refuses to serve, so hidden files and links to other owners' files are not listed.
+<Macro ListFiles $docroot>
+    <IfModule autoindex_module>
+        <Directory $docroot>
+            Options +Indexes
+            # These replace the server's options, which could show refused names.
+            IndexOptions FancyIndexing HTMLTable VersionSort NameWidth=* Charset=UTF-8
+            # This also leaves out .well-known, which is served.
+            IndexIgnore .??*
+        </Directory>
+        # Fedora's welcome.conf turns listings off for the top directory.
+        <LocationMatch "^/+$">
+            Options +Indexes
+        </LocationMatch>
+        <LocationMatch "^/\\.well-known(?:/|$)">
+            Options -Indexes
+        </LocationMatch>
+    </IfModule>
+</Macro>
+
 <Macro VHost $host>
     <VirtualHost *:80>
         ServerName $host
@@ -318,6 +340,10 @@ def macros_conf_content() -> str:
 
         DocumentRoot $docroot
         Use ServeFiles $docroot
+        # The site file defines this name if the operator allows listings.
+        <IfDefine listing-$host>
+            Use ListFiles $docroot
+        </IfDefine>
 
         ErrorLog /var/log/httpd/error-$host.log
         CustomLog /var/log/httpd/access-$host.log combined

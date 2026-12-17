@@ -49,10 +49,20 @@ class StaticSiteProject(BaseProject):
     home: str | None = None
     managed_user: bool = True
     managed_checkout: bool = True
+    directory_listing: bool = False
 
     def __post_init__(self) -> None:
         super().__post_init__()
         _check_source_backed(self)
+        # Records may hold any JSON value, and "off" would count as true.
+        if not isinstance(self.directory_listing, bool):
+            raise ProjectValidationError("invalid field: directory_listing")
+
+    def to_record(self) -> dict[str, Any]:
+        data = super().to_record()
+        if not self.directory_listing:
+            del data["directory_listing"]
+        return data
 
 
 @dataclass(frozen=True)
@@ -267,6 +277,7 @@ def project_from_record(record: dict[str, Any], *, name: str | None = None) -> D
             home=_optional_str(record, "home") or None,
             managed_user=_managed_user_value(record),
             managed_checkout=_managed_checkout_value(record),
+            directory_listing=record.get("directory_listing", False),
         )
 
     if project_type == "redirect_site":

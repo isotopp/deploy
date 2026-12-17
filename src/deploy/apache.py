@@ -42,8 +42,11 @@ def render_site_config(
 def _render_site_body(project: DeployProject, *, fragment_content: str | None = None) -> str:
     if isinstance(project, StaticSiteProject):
         appdir = f"{project.home}/{project.project_dir}" if project.home else project.project_dir
+        # StaticVHost turns listings on if this name is defined. Macros from before this
+        # option ignore it, while an unknown macro would stop Apache for all sites.
+        listing = f"Define listing-{project.hostname}\n" if project.directory_listing else ""
         return (
-            f"\nUse StaticVHost {project.hostname} {appdir}\n"
+            f"\n{listing}Use StaticVHost {project.hostname} {appdir}\n"
             "# vim: syntax=apache ts=4 sw=4 sts=4 sr noet\n"
         )
     if isinstance(project, RedirectSiteProject):

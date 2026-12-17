@@ -48,10 +48,47 @@ The checkout is the document root, so every file in it is public, with these exc
 - A symbolic link works only if the link and its target have the same owner. `deploy`
   gives the checkout, links included, to the site user, so links to files of other users
   are refused.
-- A directory without an `index.html` is refused; its contents are not listed.
+- A directory without an `index.html` is refused; its contents are not listed unless you
+  allow [directory listings](#directory-listings).
 
 Do not rely on this to hide secrets. Keep passwords and keys out of the repository. A
 link from a visible name to a hidden file of the same owner publishes that file.
+
+### Directory Listings
+
+Listings are off by default. For a download site, turn them on with
+`--directory-listing`, which `create static` and `adopt static` accept:
+
+```sh
+deploy create static downloads \
+  --hostname downloads.example.net \
+  --source-type git \
+  --source https://git.example.net/downloads.git \
+  --username downloads \
+  --directory-listing
+```
+
+Visitors can then browse every directory of the site that has no `index.html`, and find
+files that no page links to. Names that start with a dot, including `.well-known`, and
+links to files of other users are not listed. A directory with an `index.html` shows that
+file.
+
+Generated Apache shape:
+
+```apache
+Define listing-downloads.example.net
+Use StaticVHost downloads.example.net /home/downloads/checkout
+```
+
+The record stores `"directory_listing": true`. Without this field, listings are off.
+`deploy show downloads` displays the setting. To change it for an existing site, add or
+remove the field in `/etc/projects/<name>`, then run `deploy restart <name>`.
+
+After upgrading `deploy`, run `deploy bootstrap-apache`
+[as described for upgrades](01-installation-and-bootstrap.md#upgrading-a-running-server)
+before you turn listings on. With older macros, the option has no effect, and Apache and
+all sites keep working. Macros from version 1.0.5 and earlier list directories on every
+static site, whatever the setting.
 
 ## Wsgi
 
