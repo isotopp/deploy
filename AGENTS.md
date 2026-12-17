@@ -30,6 +30,7 @@
 - `deploy` writes Apache snippets to `/etc/httpd/conf.sites.d/<hostname>.conf`
 - Confirmed generated forms:
   - `Use StaticVHost <hostname> <appdir>`, after `Define listing-<hostname>` if the record has `directory_listing: true`
+  - Static and wsgi files first have `Define check-links-<hostname> <directory>`: the first directory on the way to the checkout that others than root can change
   - `Use ProxyVHost <hostname> <port>` for local HTTP upstreams and `go` sites
   - `Use ProxyHttpVHost <hostname> <upstream>` and `Use ProxyHttpsVHost <hostname> <upstream> "<ca_file>"`
   - `Use PyApp <hostname> <project> <appdir> <unixuser> <unixgroup>`

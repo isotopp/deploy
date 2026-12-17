@@ -13,3 +13,6 @@ single ticket are in its [report](reports/).
 | D-03 | The test container starts with `--init`. | Four tests of `delete` failed at random. Finished background processes stayed visible to `ps`, because nothing in the container removed them. A trial with and without `--init` showed it. `deploy` was right. | Remove `--init` in `tests/linux/run.sh`. |
 | D-04 | T-15 merged as its [report](reports/T-15.md) describes. Every command now stops if Apache's configuration was already broken, except `stop` and `delete --force`. | Otherwise the restart would take all sites down. | |
 | D-05 | T-25 also brings the laboratory of the diagnosis up to date or removes it. `ty` reports seven problems there since T-15, because it replaces parts of the old code. | A check that always fails hides new problems. | |
+| D-06 | The final review started before T-25 and T-21 were merged. What they add is reviewed afterwards. | It saves time, and its findings can be fixed while T-25 runs. | |
+| D-07 | A third reviewer looks for security problems, besides standards and spec. | This is a security epic. | |
+| D-08 | The findings are fixed in 2.0.0 as T-27 and T-28. SP-01, SP-02 and SE-02 go to T-25, which changes the same code. | Fixing findings is part of the approved workflow. They complete criteria of approved tickets and add no features. | |

@@ -146,9 +146,11 @@ the program has to accept this.
   does what the default mode does.
 - Plain `deploy bootstrap-apache` leaves the list alone.
 - `deploy` refuses very large networks: more than `/8` for IPv4 or `/16` for IPv6.
-- The list is the line `Define server-status-addresses` in `httpd.conf`. If you have changed
-  that part of the file, `deploy` may not recognize it. It then changes nothing and says
-  which line to write by hand.
+- The list is the line `Define server-status-addresses` in `httpd.conf`. If there is none, as
+  in Fedora's own file, `deploy` adds it above the line `IncludeOptional conf.d/*.conf` and
+  changes nothing else. This works whether or not you ever used `--all`.
+- If the file has other settings for the status page, or the line twice, `deploy` cannot know
+  what you want. It then changes nothing and says what to correct by hand.
 
 **The limit of "only this server":** every user and every program on the server can read the
 page, also a site that was broken into. If another web server or a tunnel on the same machine
@@ -167,6 +169,9 @@ Behavior:
 - copies `/etc/httpd` to `/etc/httpd.bak`, in place of an older copy
 - writes the managed baseline into `/etc/httpd`
 - puts everything back [if Apache refuses the new files](03-site-lifecycle.md#if-apache-refuses-a-change)
+- lets the program `logrotate` move old logs to `/var/log/httpd/OLD` every night and keep them for
+  30 days. Servers that used `--all` with version 1.1.0 or earlier
+  [need one more command](06-upgrading-from-1.0.5.md#log-files).
 - allows the status page only on the server itself. Add `--ip` or `--additional-ip` to
   [allow other computers](#status-page). Without `--ip`, it needs no outside service.
 
@@ -211,7 +216,7 @@ For later versions, [step 1](06-upgrading-from-1.0.5.md#step-1-install-the-new-v
 [step 2](06-upgrading-from-1.0.5.md#step-2-hide-private-files) of that page are enough.
 Step 2 is needed because a new version of `deploy` does not change the Apache configuration
 on disk by itself. Version 2.0.0 needs your email address there once, and a restart of each
-`go` site.
+`static`, `wsgi` and `go` site.
 
 If you go back to an older version, `deploy restart` with that version removes
 `allow_dotfiles` and other settings that it does not know from the project record. Keep a

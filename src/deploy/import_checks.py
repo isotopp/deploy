@@ -8,13 +8,26 @@ from pathlib import Path
 
 from .command_common import CommonOptions, source_backed_home
 from .errors import ImportPreflightError
-from .models import CustomProject, DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
+from .models import (
+    SITE_OPTIONS,
+    CustomProject,
+    DeployProject,
+    GoSiteProject,
+    StaticSiteProject,
+    WsgiSiteProject,
+)
 from .output import printable
 from .runtime import RunMode
 from .service_units import UnitOwner, check_existing_unit, missing_unit_warning
 from .source_backed import ensure_adoptable_source_backed_target, managed_user_gecos
 from .systemd import go_site_service_unit_name
 from .validation import check_new_source
+
+# What visitors get if a record has one of the SITE_OPTIONS.
+PUBLISHED = {
+    "directory_listing": "visitors can list every directory of the site without an index.html",
+    "allow_dotfiles": "visitors can ask the application for hidden addresses, such as /.env",
+}
 
 SourceBackedProject = StaticSiteProject | WsgiSiteProject | GoSiteProject
 
@@ -42,7 +55,7 @@ def check_imported_project(
     )
     ensure_adoptable_source_backed_target(project, options)
 
-    warnings: list[str] = []
+    warnings = _published_by_options(project, existing)
     if isinstance(project, GoSiteProject):
         warnings.extend(_check_service(project, existing, options))
     if not live:
@@ -73,6 +86,16 @@ def check_imported_project(
             "so delete will leave both accounts and their files alone"
         )
     return project, warnings
+
+
+def _published_by_options(project: DeployProject, existing: DeployProject | None) -> list[str]:
+    """Name settings that publish more than the default, unless the site has them already."""
+    return [
+        f"the file turns on {option}, so {PUBLISHED[option]}. If you do not want that, remove "
+        f'"{option}" from the file and run \'deploy import {project.name}\' again'
+        for option in SITE_OPTIONS
+        if getattr(project, option, False) and not getattr(existing, option, False)
+    ]
 
 
 def _check_service(

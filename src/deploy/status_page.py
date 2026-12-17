@@ -53,6 +53,7 @@ _OTHER_SETTINGS = re.compile(
     r"(?im)^[ \t]*(?:<Location(?:Match)?[ \t][^\n]*/server-(?:status|info)"
     r"|SetHandler[ \t]+[\"']?server-(?:status|info))[^\n]*$"
 )
+_SECTION = re.compile(r"(?m)^[ \t]*<(/?)[a-zA-Z]")
 _INCLUDE = re.compile(r"(?im)^[ \t]*Include(?:Optional)?[ \t]+[\"']?(?:/etc/httpd/)?conf\.d/")
 
 
@@ -161,33 +162,38 @@ def render_status_addresses(addresses: Sequence[str]) -> str:
 def replace_status_addresses(text: str, addresses: Sequence[str], source: object) -> str:
     """Put the list into httpd.conf, in place of an earlier one or of the blocks of 1.x.
 
-    `source` names the file in errors. Anything unexpected is an error, because a person
-    has changed the file then.
+    A file without either, such as Fedora's own, gets the list above the line that includes
+    conf.d, because macros.conf there uses it. `source` names the file in errors. Anything
+    unexpected is an error, because a person has changed the file then.
     """
     lines = render_status_addresses(addresses)
     define = lines.splitlines()[-1]
     defined = list(_DEFINE.finditer(text))
     old = list(_OLD_STATUS.finditer(text))
+    include = _INCLUDE.search(text)
     if len(defined) == 1 and not old:
-        found, replacement = defined[0], define
+        (start, end), replacement = defined[0].span(), define
     elif len(old) == 1 and not defined:
-        found, replacement = old[0], lines
+        (start, end), replacement = old[0].span(), lines
+    elif not old and not defined and include and _is_separate(text[: include.start()]):
+        start = end = include.start()
+        replacement = lines
     else:
         raise SettingsError(
-            f"{source} does not have the lines about /server-status that deploy writes, or has "
-            "them more than once. Nothing was changed. Remove what the file says about "
+            f"deploy cannot tell where the list of addresses belongs in {source}. Either the "
+            "file has it more than once, or there is no line 'IncludeOptional conf.d/*.conf' "
+            "outside all sections. Nothing was changed. Remove what the file says about "
             "/server-status and /server-info, and write this line above "
             f"'IncludeOptional conf.d/*.conf': {define}"
         )
-    include = _INCLUDE.search(text)
-    if include and include.start() < found.start():
+    if include and include.start() < start:
         raise SettingsError(
-            f"line {_line_number(text, found.start())} of {source} comes after the line that "
+            f"line {_line_number(text, start)} of {source} comes after the line that "
             "includes conf.d, so it would have no effect. Nothing was changed. Remove what the "
             "file says about /server-status and /server-info, and write this line above "
             f"'IncludeOptional conf.d/*.conf': {define}"
         )
-    updated = text[: found.start()] + replacement + text[found.end() :]
+    updated = text[:start] + replacement + text[end:]
     updated = _OLD_INFO.sub("", updated)
     if other := _OTHER_SETTINGS.search(updated):
         line = other[0].strip()
@@ -196,6 +202,12 @@ def replace_status_addresses(text: str, addresses: Sequence[str], source: object
             f"write: '{line}'. Nothing was changed. Remove them, and run the command again"
         )
     return updated
+
+
+def _is_separate(before: str) -> bool:
+    """Tell whether a line after this text is outside all sections and no continued line."""
+    ends = [match[1] for match in _SECTION.finditer(before)]
+    return ends.count("/") * 2 == len(ends) and not before.endswith("\\\n")
 
 
 def old_status_warnings(text: str, source: object) -> list[str]:

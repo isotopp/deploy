@@ -311,3 +311,35 @@ def test_an_exported_project_can_be_imported(host, capsys, kind) -> None:
     assert ("not exported" in capsys.readouterr().err) == (kind != "custom")
     assert host.run("import", "--accept-fragment", "site") == 0
     assert host.staged_record()["hostname"] == "site.example.net"
+
+
+# Settings that publish more than the default
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(
+    ("kind", "option"),
+    [("static", "directory_listing"), ("wsgi", "allow_dotfiles"), ("go", "allow_dotfiles")],
+)
+def test_se06_import_names_a_setting_that_publishes_more(host, capsys, kind, option, mode) -> None:
+    host.offer({**RECORDS[kind], option: True})
+    assert host.run("--json", "import", "site", mode=mode) == 0
+    [warning] = [w for w in json.loads(capsys.readouterr().out)["warnings"] if option in w]
+    assert "deploy import site" in warning
+
+
+@pytest.mark.parametrize(
+    ("kind", "option"),
+    [("static", "directory_listing"), ("wsgi", "allow_dotfiles"), ("go", "allow_dotfiles")],
+)
+def test_se06_import_is_silent_if_nothing_more_is_published(host, capsys, kind, option) -> None:
+    host.store({**RECORDS[kind], option: True})
+    for value in (True, False):
+        host.offer({**RECORDS[kind], option: value})
+        assert host.run("import", "site") == 0
+    assert option not in capsys.readouterr().out
+
+    host.store(RECORDS[kind])
+    host.offer({**RECORDS[kind], option: True})
+    assert host.run("import", "site") == 0
+    assert option in capsys.readouterr().out

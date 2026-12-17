@@ -178,6 +178,7 @@ HTTPD_LOGROTATE_CONTENT = """# Note that logs are not compressed unless "compres
     dateext
     delaycompress
     missingok
+    createolddir 0700 root root
     olddir /var/log/httpd/OLD
     rotate 30
     sharedscripts
@@ -352,6 +353,17 @@ MACROS_CONF_TEMPLATE = (
     </LocationMatch>
 </Macro>
 
+# A site can replace its document root, or a directory above it, with a link. ServeFiles only
+# checks the links below the document root. So the site file names the first directory that
+# the site can change. Links above it are from root and may lead to files of another user.
+<Macro CheckLinks $host>
+    <IfDefine check-links-$host>
+        <Directory ${check-links-$host}>
+            Options SymLinksIfOwnerMatch
+        </Directory>
+    </IfDefine>
+</Macro>
+
 # Let visitors list the directories below $docroot that have no index.html.
 # Use it after ServeFiles, whose Options it extends. Apache leaves out names that it
 # refuses to serve, so hidden files and links to other owners' files are not listed.
@@ -408,6 +420,7 @@ MACROS_CONF_TEMPLATE = (
         ServerAdmin __ADMIN_EMAIL__
 
         DocumentRoot $docroot
+        Use CheckLinks $host
         Use ServeFiles $docroot
         ErrorLog /var/log/httpd/error-$host.log
         CustomLog /var/log/httpd/access-$host.log combined
@@ -421,6 +434,7 @@ MACROS_CONF_TEMPLATE = (
         ServerAdmin __ADMIN_EMAIL__
 
         DocumentRoot $docroot
+        Use CheckLinks $host
         Use ServeFiles $docroot
         # The site file defines this name if the operator allows listings.
         <IfDefine listing-$host>
@@ -466,6 +480,7 @@ MACROS_CONF_TEMPLATE = (
             Require all denied
         </Directory>
 
+        Use CheckLinks $host
         Alias /static $appdir/$title/static
         <Directory $appdir/$title/static>
             Require all granted

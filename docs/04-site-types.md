@@ -91,6 +91,7 @@ deploy create static snackbag \
 Generated Apache shape:
 
 ```apache
+Define check-links-www.snackbag.net /home/snackbag
 Use StaticVHost www.snackbag.net /home/snackbag/checkout
 ```
 
@@ -100,13 +101,38 @@ The checkout is the document root, so every file in it is public, with these exc
   `/.well-known/` at the top level works, and dotted names inside it are refused too.
 - A symbolic link works only if the link and its target have the same owner. `deploy`
   gives the checkout, links included, to the site user, so links to files of other users
-  are refused.
+  are refused. This is also true for
+  [links on the way to the checkout](#links-on-the-way-to-the-checkout).
 - A directory without an `index.html` is refused; its contents are not listed unless you
   allow [directory listings](#directory-listings).
 
 Do not rely on this to hide secrets. Keep passwords and keys out of the repository.
 **A link with a normal name to a hidden file of the same owner publishes that file.** If
 `settings.txt` is a link to `.env`, visitors can read your `.env` at `/settings.txt`.
+
+### Links On The Way To The Checkout
+
+Somebody who broke into a site can replace its checkout, or a directory above it in the home,
+with a symbolic link. So Apache checks these links like those inside the checkout: the link and
+its target must have the same owner. Otherwise the whole site answers 403. This also applies to
+the static files and `app.wsgi` of `wsgi` sites.
+
+The line `Define check-links-<hostname>` in the site file names the first directory that others
+than root can change. This is normally the home. Links above it are not checked, because only
+root can make them. So `/home/blog` itself may be a link to `/data/blog` on a larger disk.
+
+If **you** made a link inside the home as root, for example from `/home/blog/checkout` to
+`/data/blog`, give the link to the owner of the target. `-h` changes the link itself:
+
+```sh
+chown -h blog:blog /home/blog/checkout
+```
+
+Do this only if you know that you made the link. `ls -l /home/blog` shows where it leads. If you
+do not know it, somebody may have broken into the site.
+
+`deploy delete` does not follow such links either. See
+[Delete](03-site-lifecycle.md#links-in-the-home).
 
 ### Directory Listings
 
@@ -130,6 +156,7 @@ file.
 Generated Apache shape:
 
 ```apache
+Define check-links-downloads.example.net /home/downloads
 Define listing-downloads.example.net
 Use StaticVHost downloads.example.net /home/downloads/checkout
 ```
@@ -161,6 +188,7 @@ deploy create wsgi webauthn \
 Generated Apache shape:
 
 ```apache
+Define check-links-webauthn.example.net /home/webauthn
 Use PyApp webauthn.example.net webauthn /home/webauthn/checkout webauthn webauthn
 ```
 

@@ -15,6 +15,7 @@ from typing import TextIO
 
 from .credentials import HIDDEN, hide_credentials
 from .errors import CommandExecutionError, MissingProgramError, OutputLimitError
+from .output import escape_controls
 from .runtime import ExecutionContext, RunMode, shell_join
 
 FOLLOW_POLL_SECONDS = 0.1
@@ -89,8 +90,12 @@ class CommandRunner:
         reporter = self.context.reporter
         started_at: float | None = None
         command_text = shell_join(shown_command)
+        shown_text = escape_controls(command_text)
         if stdout_path is not None:
             command_text += f" > {shell_join([str(stdout_path)])}"
+        logged_command = command_text
+        # A site chooses its updater.
+        command_text = escape_controls(command_text)
         if reporter is not None:
             started_at = reporter.command_started(command_text)
         if self.context.mode is RunMode.LIVE:
@@ -127,7 +132,7 @@ class CommandRunner:
             if reporter is not None and started_at is not None:
                 reporter.command_finished(command_text, started_at, completed.returncode)
             if check and completed.returncode != 0:
-                raise _failure(completed.returncode, command[0], shell_join(shown_command))
+                raise _failure(completed.returncode, command[0], shown_text)
             return result
 
         if self.context.mode is RunMode.CONFIGTEST:
@@ -144,7 +149,7 @@ class CommandRunner:
                         shell_join([f"{key}={value}"]) for key, value in sorted(env.items())
                     )
                     handle.write(f"env {logged_env_prefix} ")
-                handle.write(f"{command_text}\n")
+                handle.write(f"{logged_command}\n")
             if reporter is not None and started_at is not None:
                 reporter.command_finished(command_text, started_at, 0)
             return CommandResult(argv=shown_command, returncode=0)

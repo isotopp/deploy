@@ -308,12 +308,68 @@ def test_the_answer_may_have_spaces_around_it(host, service, answer) -> None:
 
 
 DEFINE = 'Define server-status-addresses "127.0.0.1"\n'
+# The parts of Fedora's own httpd.conf that matter here.
+FEDORA_CONF = """\
+ServerRoot "/etc/httpd"
+Listen 80
+Include conf.modules.d/*.conf
+<Directory />
+    AllowOverride none
+    Require all denied
+</Directory>
+<IfModule mime_module>
+    TypesConfig /etc/mime.types
+</IfModule>
+<IfModule mime_magic_module>
+    MIMEMagicFile conf/magic
+</IfModule>
+EnableSendfile on
+
+# Supplemental configuration
+#
+# Load config files in the "/etc/httpd/conf.d" directory, if any.
+IncludeOptional conf.d/*.conf
+"""
+
+
+@pytest.mark.parametrize("options", [["--ip"], ["--ip", "--additional-ip", "192.0.2.7"]])
+def test_sp04_a_server_that_never_used_all_gets_the_line(host, capsys, options) -> None:
+    host.httpd_conf.write_text(FEDORA_CONF, encoding="utf-8")
+
+    assert bootstrap(*options) == 0
+
+    assert allowed(host.text()) == [PUBLIC, *options[2:], "127.0.0.1", "::1"]
+    # macros.conf uses the name, so Apache must read the line first.
+    before, _, after = host.text().partition("Define server-status-addresses")
+    assert "IncludeOptional conf.d" not in before and "\nIncludeOptional conf.d/*.conf\n" in after
+    added = [line for line in host.text().splitlines() if line not in FEDORA_CONF.splitlines()]
+    assert all("status" in line or "macros.conf" in line for line in added)
+    without = [line for line in host.text().splitlines() if line not in added]
+    assert without == FEDORA_CONF.splitlines()
+
+    first = host.text()
+    assert bootstrap(*options) == 0
+    assert host.text() == first
+
+
+def test_sp04_a_plain_run_with_addresses_also_adds_the_sites(host, service) -> None:
+    host.httpd_conf.write_text(FEDORA_CONF, encoding="utf-8")
+
+    assert bootstrap("--additional-ip", "192.0.2.7") == 0
+
+    assert allowed(host.text()) == ["192.0.2.7", "127.0.0.1", "::1"]
+    assert host.text().endswith("conf.d/*.conf\nIncludeOptional conf.sites.d/*.conf\n")
+    assert service.requests == []
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        BEFORE + AFTER,
+        BEFORE,
+        BEFORE + AFTER.replace("IncludeOptional conf.d", "# IncludeOptional conf.d"),
+        f"{BEFORE}<IfModule ssl_module>{AFTER}</IfModule>\n",
+        f"{BEFORE}# a comment that goes on \\\nIncludeOptional conf.d/*.conf\n{AFTER}",
+        f'{BEFORE}<Location "/status">\nSetHandler server-status\n</Location>\n{AFTER}',
         OLD_CONF.replace("        Require ip", "        AuthType Basic\n        Require ip"),
         OLD_CONF.replace("SetHandler server-info", "# SetHandler server-info"),
         f"{BEFORE}{OLD_STATUS}{OLD_STATUS}{AFTER}",
@@ -323,7 +379,8 @@ DEFINE = 'Define server-status-addresses "127.0.0.1"\n'
         f"{BEFORE}{AFTER}{DEFINE}",
         f'{BEFORE}{DEFINE}<Location "/server-info">\nSetHandler server-info\n</Location>\n{AFTER}',
     ],
-    ids=["fedora", "login", "comment", "twice", "two-lists", "list-and-block", "block-too-late",
+    ids=["no-include", "include-in-comment", "include-in-section", "include-continues-a-line",
+         "own-page", "login", "comment", "twice", "two-lists", "list-and-block", "block-too-late",
          "list-too-late", "own-info"],
 )  # fmt: skip
 @pytest.mark.parametrize("options", [["--ip"], ["--additional-ip", "192.0.2.7"]])
@@ -339,7 +396,7 @@ def test_an_edited_httpd_conf_is_not_changed(host, capsys, options, text) -> Non
 
 
 def test_the_line_from_the_message_works(host, capsys) -> None:
-    host.httpd_conf.write_text(BEFORE + AFTER, encoding="utf-8")
+    host.httpd_conf.write_text(f"{BEFORE}{DEFINE}{DEFINE}{AFTER}", encoding="utf-8")
     assert bootstrap("--additional-ip", "192.0.2.7") == 1
     (line,) = re.findall(r'Define server-status-addresses "[^"]*"', capsys.readouterr().err)
 

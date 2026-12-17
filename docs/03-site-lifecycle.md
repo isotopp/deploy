@@ -216,6 +216,10 @@ The same rules apply with `--dry-run` and `--configtest`.
 
 A file `./<name>.conf` beside any other project type is refused. Find out why it is there, then move it away.
 
+### Settings that publish more
+
+A warning names a setting in the file that publishes more than usual: `directory_listing` for a [list of all files](04-site-types.md#directory-listings), or `allow_dotfiles` for [hidden addresses](04-site-types.md#hidden-addresses). The import works all the same. If you do not want the setting, remove it from the file and import again. There is no warning if the project has the same setting already.
+
 ### Existing projects
 
 An import cannot change the type of an existing project.
@@ -494,6 +498,14 @@ The usual reasons for a failed backup:
 | `... is mounted inside the home directory` | Unmount it. `userdel` would delete the files on it. |
 
 A home outside `/home`, from `--home`, is in the backup but is not removed. A warning shows the command for it. Remove it soon if you do not need it, because a later account could get the same user ID and then owns these files.
+
+### Links In The Home
+
+A symbolic link in the home is saved as a link. `delete` neither saves nor removes what it leads to. Otherwise somebody who broke into the site could make a link to the data of another site, and you would remove that data.
+
+If the checkout is such a link, or a directory above it in the home, a warning names the link and its target. If you made the link yourself, save and remove the target by hand. If not, leave the target alone.
+
+A link that only root can have made is different. If you linked `/home/blog` to `/data/blog`, the backup has both, and a warning shows the command that removes `/data/blog`.
 
 ### Force
 
