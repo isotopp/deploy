@@ -18,6 +18,8 @@ Recommended reading order:
 have serious security holes, and installing the new version alone does not close them.
 `deploy version` prints the installed version.
 
+The [changelog](./CHANGELOG.md) lists what each version changes.
+
 ## Overview
 
 The current deploy model supports these site types:

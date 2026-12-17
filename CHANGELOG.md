@@ -1,0 +1,118 @@
+# Changelog
+
+What each version of `deploy` changes for you. The newest version comes first.
+`deploy version` prints the version that you have.
+
+**Installing a new version is not enough.** Both versions below need a few steps on the
+server. [Upgrading From 1.0.5 Or Earlier](docs/06-upgrading-from-1.0.5.md), called "the
+upgrade guide" here, explains them.
+
+## 2.0.0 (not released yet)
+
+This version protects your sites from each other and from mistakes. It is a new major
+version, because `bootstrap-apache` needs a new option and some scripts must change.
+
+### Do This When You Upgrade From 1.1.0
+
+1. Run `deploy bootstrap-apache --admin-email you@example.net` with your own address, check
+   the configuration and restart Apache. Most of the new protection needs this.
+   See [step 2](docs/06-upgrading-from-1.0.5.md#step-2-hide-private-files).
+2. Run `deploy restart <name>` once for each `go` site.
+   See [Go Sites](docs/06-upgrading-from-1.0.5.md#go-sites).
+3. Run `deploy show projects` and read the warnings. They name projects with a password or
+   token in the address of the repository.
+   See [A Token In The Repository Address](docs/06-upgrading-from-1.0.5.md#a-token-in-the-repository-address).
+4. Move old backups, `/home/*.tgz`, to a private place.
+   See [Old Backups Of Deleted Sites](docs/06-upgrading-from-1.0.5.md#old-backups-of-deleted-sites).
+5. Check whether a `go` site has the name of a system service, such as `sshd`.
+   See [Go Sites Named Like A System Service](docs/06-upgrading-from-1.0.5.md#go-sites-named-like-a-system-service).
+6. If you want, [limit your existing `go` sites](docs/06-upgrading-from-1.0.5.md#limit-your-go-sites).
+
+### Security Fixes
+
+- **Backups** of deleted sites could usually be read by every user of the server. Now only
+  root can read them.
+- **Passwords and tokens** in repository addresses are refused in new projects. For existing
+  ones, `deploy` shows `<hidden>` in their place.
+- **Services:** a `go` site could replace a service of the system, such as the SSH server. Now
+  `deploy` changes only services that it wrote itself.
+- **Hidden files**, such as `.env`, are refused on the whole server, also in sites that you
+  wrote by hand. For `go` and `wsgi` sites, addresses with hidden names are refused too.
+- **The status page of Apache** is only for the server itself. Before, sites showed it to other
+  computers, together with the whole configuration of Apache, if you had used
+  `bootstrap-apache --all`.
+- **New `go` sites** can write only in their own home, and cannot see other homes.
+
+### Better
+
+- **`delete` does not lose data.** The [backup](docs/03-site-lifecycle.md#backups) contains the
+  checkout, and no backup replaces an older one. Without a complete backup, the account and
+  its files stay.
+- **`create` does not replace another site.** `create`, `adopt` and `import` refuse a
+  [name, host name or port that is in use](docs/03-site-lifecycle.md#names-and-ports-in-use).
+- **Errors are easier to read.** They say what is wrong and what to do next, without a Python
+  traceback. [After A Failed Command](docs/02-testing-and-safe-generation.md#after-a-failed-command)
+  helps if a command stopped halfway.
+- **Your email address**, and not that of the author of `deploy`, is used for certificates.
+- **`export`** does not overwrite files, and its previews write nothing.
+
+### New Options
+
+| Option | What it does |
+|---|---|
+| `bootstrap-apache --admin-email` | Sets your [email address](docs/01-installation-and-bootstrap.md#your-email-address). Needed once. |
+| `create` and `adopt` with `--allow-dotfiles` | Lets [hidden addresses](docs/04-site-types.md#hidden-addresses) through to a `go` or `wsgi` site. |
+| `restart --confine` | Puts the [limits](docs/04-site-types.md#limits-of-go-services) on a `go` site that exists already. |
+| `export --overwrite` | Replaces existing files, as before. |
+
+### If You Use Scripts
+
+These changes can break a script. The upgrade guide has
+[the details](docs/06-upgrading-from-1.0.5.md#if-you-run-deploy-from-scripts).
+
+- `bootstrap-apache` fails until you have given it `--admin-email` once. With `--configtest`,
+  it needs the option every time.
+- `create` and `adopt` fail if the project exists. Use `import` to change a project.
+- `export` fails if a file exists, unless you add `--overwrite`.
+- `delete` fails if the backup is not possible. Backups are in `/var/backups/deploy`.
+- With `--json`, errors are JSON too. Check the exit status before you read other fields. The
+  output of other programs goes to standard error.
+- Commands that change the server stop at once if you are not root.
+- The service of a new `go` site is named `deploy-<name>.service`.
+- `bootstrap-apache --ip` and `--additional-ip` no longer allow `192.168.0.0/16` by themselves.
+  `--all` looks up the external address only together with `--ip`.
+
+## 1.1.0 (2026-12-17)
+
+**This version closes serious security holes. Upgrade from 1.0.5 or earlier now**, and follow
+the [upgrade guide](docs/06-upgrading-from-1.0.5.md). Your sites stay exposed until you have
+finished its step 2.
+
+### Security Fixes
+
+- **Private files were public.** Every `static` site published its whole checkout, with the Git
+  history and files such as `.env`. Symbolic links could publish files from other places. Treat
+  passwords and tokens in these files [as stolen](docs/06-upgrading-from-1.0.5.md#step-3-replace-exposed-secrets).
+- **`deploy update` could give root access** to somebody who could push to the repository of a
+  site, or had broken into the site. It now works in the checkout as the user of the site.
+- **`deploy logs`** could run commands that were hidden in a project record.
+- **Project records and imported files** are checked before they are used. `import` and `adopt`
+  refuse system accounts such as `root`.
+- **Git trees on the same server** no longer share files with the checkout of the site, whose
+  user could change them.
+- **Repository addresses** with `http://` or `git://` are refused, because others could change
+  the code on its way to the server.
+
+### What Works Differently
+
+- **Directory listings are off.** Turn them on for one site with
+  [`--directory-listing`](docs/04-site-types.md#directory-listings).
+- **Some old project records are refused.** The sites stay online, but you must
+  [correct the record](docs/06-upgrading-from-1.0.5.md#step-4-correct-refused-records) before
+  `deploy` can manage them.
+- **`import` of a `custom` project** shows its Apache configuration and asks first. Scripts need
+  `--accept-fragment`.
+- **`import` of a `static`, `wsgi` or `go` site** needs an existing account and checkout.
+- **Git trees on the same server** are stored with their full path.
+
+The upgrade guide lists [all differences](docs/06-upgrading-from-1.0.5.md#what-works-differently).
