@@ -1,7 +1,8 @@
 # Tickets: security review
 
 Status: **approved** as a whole set on 2026-12-17; T-18
-retired and T-15 extended by the operator the same day. Derived from the approved
+retired, T-15 extended, and T-22 and T-23 added to the first release by the
+operator the same day. Derived from the approved
 [user stories](user-stories.md) and the [security review](security-review.md).
 
 - Integration branch: `claude/security-review-deploy-helper-5f461f`
@@ -29,6 +30,8 @@ flowchart TB
   T19["T-19: Confine Go services"]
   T20["T-20: Explain errors plainly"]
   T21["T-21: Write the safety guide and finish the docs"]
+  T22["T-22: Refuse system accounts in adopt"]
+  T23["T-23: Store full paths of local sources"]
   T01 --> T02
   T01 --> T03
   T01 --> T04
@@ -42,6 +45,11 @@ flowchart TB
   T06 --> T09
   T07 --> T09
   T08 --> T09
+  T07 --> T22
+  T03 --> T23
+  T05 --> T23
+  T22 --> T09
+  T23 --> T09
   T05 --> T10
   T05 --> T11
   T07 --> T11
@@ -66,7 +74,7 @@ flowchart TB
   classDef inflight fill:#f5b942,stroke:#7d4e00,color:#000000,stroke-width:4px
   classDef todo fill:#cf222e,stroke:#82071e,color:#ffffff,stroke-width:2px,stroke-dasharray:6 4
   class T01,T02,T03,T04,T05,T06,T07,T08 done
-  class T09 inflight
+  class T09,T22,T23 inflight
   class T10,T11,T12,T13,T14,T15,T16,T17,T19,T20,T21 todo
 ```
 
@@ -82,7 +90,7 @@ flowchart TB
 | 🟢 [T-06: Show logs without a shell](#t-06) | none | `acc6863` |
 | 🟢 [T-07: Check imported projects](#t-07) | [T-05](#t-05) | `49c8030` |
 | 🟢 [T-08: Offer directory listings per site](#t-08) | [T-02](#t-02), [T-05](#t-05) | `c4be67a` |
-| 🔶 [T-09: Prepare the first release](#t-09) | [T-02](#t-02), [T-03](#t-03), [T-04](#t-04), [T-05](#t-05), [T-06](#t-06), [T-07](#t-07), [T-08](#t-08) | |
+| 🔶 [T-09: Prepare the first release](#t-09) | [T-02](#t-02), [T-03](#t-03), [T-04](#t-04), [T-05](#t-05), [T-06](#t-06), [T-07](#t-07), [T-08](#t-08), [T-22](#t-22), [T-23](#t-23) | |
 | 🟥 [T-10: Keep Git credentials out of records](#t-10) | [T-05](#t-05) | |
 | 🟥 [T-11: Refuse clashes between sites](#t-11) | [T-05](#t-05), [T-07](#t-07) | |
 | 🟥 [T-12: Protect system services](#t-12) | [T-05](#t-05) | |
@@ -94,6 +102,8 @@ flowchart TB
 | 🟥 [T-19: Confine Go services](#t-19) | [T-01](#t-01), [T-12](#t-12) | |
 | 🟥 [T-20: Explain errors plainly](#t-20) | none | |
 | 🟥 [T-21: Write the safety guide and finish the docs](#t-21) | [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20) | |
+| 🔶 [T-22: Refuse system accounts in adopt](#t-22) | [T-07](#t-07) | |
+| 🔶 [T-23: Store full paths of local sources](#t-23) | [T-03](#t-03), [T-05](#t-05) | |
 
 ## Shared requirements
 
@@ -112,13 +122,13 @@ flowchart TB
 These tickets do not depend on each other but edit the same code, so they run one
 after another:
 
-- `source_backed.py`, update handling: T-03, T-04, T-13
+- `source_backed.py`, update handling: T-03, T-04, T-22, T-23, T-13
 - `apache_bootstrap.py`: T-02, T-16, T-17; T-15 also touches its file writes
 - `cli.py`, import and export: T-07, T-10, T-14, T-20
 - `command_handlers.py`, create and delete: T-11, T-12, T-13, T-15
 
-Safe to start together: T-01, T-05 and T-06. The first release (T-01 to T-09)
-comes before the rest.
+Safe to start together: T-01, T-05 and T-06. The first release (T-01 to T-09,
+T-22 and T-23) comes before the rest.
 
 ## Tickets
 
@@ -244,7 +254,7 @@ A download site can turn listings on deliberately.
 
 ### T-09: Prepare the first release
 
-Stories: US-01, US-02, US-03. Prerequisites: [T-02](#t-02), [T-03](#t-03), [T-04](#t-04), [T-05](#t-05), [T-06](#t-06), [T-07](#t-07), [T-08](#t-08).
+Stories: US-01, US-02, US-03. Prerequisites: [T-02](#t-02), [T-03](#t-03), [T-04](#t-04), [T-05](#t-05), [T-06](#t-06), [T-07](#t-07), [T-08](#t-08), [T-22](#t-22), [T-23](#t-23).
 
 Operators can install the urgent fixes and know what to do on a running server.
 
@@ -439,6 +449,33 @@ The documentation teaches the safe way and matches the tool.
 - The version is raised with `uv version` to 2.0.0, because bootstrap now requires an email address.
 
 **Evidence:** Every documented command is accepted by the parser; links are checked; the guide is reviewed against each criterion.
+
+<a id="t-22"></a>
+
+### T-22: Refuse system accounts in adopt
+
+Stories: US-04. Prerequisites: [T-07](#t-07).
+
+`adopt` cannot hand a site to an account such as `apache` or `grafana`.
+
+- `adopt` applies the account check of `import`: `root` and `apache` are refused in every mode, accounts outside the host's normal user range in live mode.
+- A refusal changes no file and runs no command. Existing records keep working.
+
+**Evidence:** CLI tests for the names, and container tests with real accounts for the range.
+
+<a id="t-23"></a>
+
+### T-23: Store full paths of local sources
+
+Stories: US-04. Prerequisites: [T-03](#t-03), [T-05](#t-05).
+
+A site always updates from the repository it was made from, whatever the current directory.
+
+- `create` and `adopt` store the full path of a `local_git` source given as a relative path or with `~`.
+- `import` refuses such a path, because the file cannot say which directory it meant.
+- `update` of an older record with such a path still works, and warns with the path it uses.
+
+**Evidence:** CLI tests for each command. A container test creates a site from a relative path and updates it from another directory.
 
 ## Notes
 
