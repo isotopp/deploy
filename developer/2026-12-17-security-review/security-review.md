@@ -38,6 +38,7 @@ No test used a host with a running systemd, real certificates or SELinux.
 |---|---|---|---|
 | SR-01 | Critical | `update` runs Git as root inside a checkout the site user owns | Proven as root |
 | SR-02 | Critical | `update` runs `chmod -R` as root on a path the site user can replace | Proven as root |
+| SR-23 | Critical | A repository can run `systemctl` as root through its `updater` | Read; found during T-03 |
 | SR-03 | High | Static sites publish `.git`, `.env` and other hidden files | Reproduced |
 | SR-04 | High | A symlink in a repository publishes files outside it | Reproduced |
 | SR-05 | High | Names, hostnames and paths are not validated | Rendered |
@@ -102,6 +103,17 @@ into the server.
 The same trust problem applies to `discover_updater` (`gitops.py:49`): root
 opens `pyproject.toml` in the checkout, which may be a symlink or a pipe. Read
 it as the site user.
+
+### SR-23: The updater could be root's `systemctl`
+
+`update` ran every command named `systemctl` as root (`command_handlers.py:499`),
+including one that a static or WSGI repository names as its `updater` in
+`pyproject.toml`. `systemctl` can install and start a unit file from any path, so
+a repository author could become root. This was missed in the review and found
+and fixed in T-03.
+
+**Fix:** only the service restart that `deploy` itself plans for Go sites runs as
+root.
 
 ### SR-03 and SR-04: Static sites publish too much
 

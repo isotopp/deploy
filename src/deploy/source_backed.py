@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pwd
 import subprocess
+import sys
 from pathlib import Path
 
 from .command_common import CommonOptions, source_backed_backup_path, source_backed_home
@@ -9,15 +10,22 @@ from .errors import AdoptPreflightError, CreatePreflightError, UpdatePreflightEr
 from .gitops import (
     clone_command,
     discover_updater,
-    local_git_safe_directories,
+    local_git_source,
     normalize_runtime_command,
     resolved_uv_executable,
+    set_origin_command,
 )
 from .models import DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
+from .ownership import return_root_owned_files
 from .runner import CommandRunner
 from .runtime import RunMode
+from .source_bundle import bundle_path_for, require_source_branch, source_bundle
 
 MANAGED_USER_GECOS_PREFIX = "Website owner "
+# Fail instead of waiting for a user name or password.
+GIT_ENVIRONMENT = {"GIT_TERMINAL_PROMPT": "0"}
+# Git looks at the current directory first and fails if that is in a broken repository.
+GLOBAL_GIT_CONFIG = ("git", "-C", "/", "config", "--global")
 
 
 def ensure_fresh_source_backed_target(project: DeployProject, options: CommonOptions) -> None:
@@ -87,16 +95,27 @@ def provision_source_backed_project(project: DeployProject, options: CommonOptio
     checkout_path = home_path / project.project_dir
     runner = CommandRunner(options.execution)
 
+    # Before anything is created: a source that cannot be deployed leaves nothing behind.
+    bundle = bundle_path_for(project)
+    branch = require_source_branch(project, options) if bundle is not None else None
     runner.run(["useradd", "-m", "-c", managed_user_gecos(project.hostname), project.username])
     runner.run(["mkdir", "-p", str(home_path)])
-    configure_local_git_safe_directories(project, options)
-    clone_username = project.username if project.source_type == "git" else None
-    runner.run(
-        list(clone_command(project, checkout_path)),
-        cwd=home_path,
-        username=clone_username,
-    )
-    runner.run(["chown", "-R", f"{project.username}:{project.username}", str(home_path)])
+    # The home is new, so the site user has had no chance to change anything in it.
+    runner.run(["chown", f"{project.username}:{project.username}", str(home_path)])
+    with source_bundle(project, bundle, options):
+        runner.run(
+            list(clone_command(project, checkout_path, bundle=bundle, branch=branch)),
+            cwd=home_path,
+            username=project.username,
+            env=GIT_ENVIRONMENT,
+        )
+    if bundle is not None:
+        runner.run(
+            list(set_origin_command(local_git_source(project))),
+            cwd=checkout_path,
+            username=project.username,
+            env=GIT_ENVIRONMENT,
+        )
     normalize_static_site_permissions(project, options)
     if isinstance(project, WsgiSiteProject):
         runner.run([resolved_uv_executable(), "sync"], cwd=checkout_path, username=project.username)
@@ -115,19 +134,57 @@ def provision_source_backed_project(project: DeployProject, options: CommonOptio
         )
 
 
-def configure_local_git_safe_directories(project: DeployProject, options: CommonOptions) -> None:
+def remove_old_safe_directories(
+    project: DeployProject, options: CommonOptions, *, force: bool = False
+) -> list[str]:
+    """Undo what deploy 1.0.5 did: trust this site's checkout when root runs Git.
+
+    Root's Git configuration is read in every mode, so a preview shows the real commands.
+    """
+    if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
+        return []
+    home_path = source_backed_home(project)
+    if home_path is None:
+        return []
+    checkout_path = home_path / project.project_dir
+    runner = CommandRunner(options.execution)
+    existing = _existing_safe_directories()
+    warnings: list[str] = []
+    for entry in (str(checkout_path), str(checkout_path / ".git")):
+        if entry not in existing:
+            continue
+        result = runner.run(
+            [
+                *GLOBAL_GIT_CONFIG, "--fixed-value",
+                "--unset-all", "safe.directory", entry,
+            ],
+            check=not force,
+        )  # fmt: skip
+        warnings.extend(_forced_warnings(result, force))
+    return warnings
+
+
+def return_old_root_files(project: DeployProject, options: CommonOptions) -> None:
+    """Let the site user change what root's pulls left in the checkout up to 1.0.5."""
     if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
         return
-    desired_safe_directories = _desired_safe_directories(project)
-    existing_safe_directories = set()
-    if options.execution.mode is RunMode.LIVE:
-        existing_safe_directories = _existing_safe_directories()
-    runner = CommandRunner(options.execution)
-    for safe_directory in desired_safe_directories:
-        if safe_directory in existing_safe_directories:
-            continue
-        runner.run(
-            ["git", "config", "--global", "--add", "safe.directory", safe_directory],
+    if project.source_type != "local_git" or project.home is None:
+        return
+    checkout_path = Path(project.home) / project.project_dir
+    CommandRunner(options.execution).note(
+        f"give files in {checkout_path} that belong to root to {project.username}, "
+        "except private and hard-linked ones"
+    )
+    if options.execution.mode is not RunMode.LIVE:
+        return
+    user = pwd.getpwnam(project.username)
+    left_alone = return_root_owned_files(
+        Path(project.home), project.project_dir, user.pw_uid, user.pw_gid
+    )
+    for path in left_alone:
+        print(
+            f"warning: {path} belongs to root and only root can read it; left unchanged",
+            file=sys.stderr,
         )
 
 
@@ -258,10 +315,14 @@ def ensure_update_safe(project: DeployProject, options: CommonOptions) -> None:
             f"working tree is not a git checkout: {working_tree}. "
             "Inspect it manually before running update."
         )
+    if project.source_type == "local_git":
+        _require_checkout_of_site_user(working_tree, project.username)
     if project.managed_checkout:
         return
 
-    configured_origin = _git_output(working_tree, "remote", "get-url", "origin")
+    configured_origin = _git_output(
+        working_tree, "remote", "get-url", "origin", username=project.username, options=options
+    )
     if configured_origin is None:
         raise UpdatePreflightError(
             f"adopted checkout has no origin remote: {working_tree}. "
@@ -279,45 +340,47 @@ def ensure_update_safe(project: DeployProject, options: CommonOptions) -> None:
         )
 
 
-def _desired_safe_directories(
-    project: StaticSiteProject | WsgiSiteProject | GoSiteProject,
-) -> tuple[str, ...]:
-    checkout_path = Path(project.home or source_backed_home(project) or "") / project.project_dir
-    desired = [
-        *local_git_safe_directories(project),
-        str(checkout_path),
-        str(checkout_path / ".git"),
-    ]
-    deduped: list[str] = []
-    seen: set[str] = set()
-    for path in desired:
-        if path and path not in seen:
-            seen.add(path)
-            deduped.append(path)
-    return tuple(deduped)
+def _require_checkout_of_site_user(working_tree: Path, username: str) -> None:
+    uid = working_tree.stat().st_uid
+    if uid == pwd.getpwnam(username).pw_uid:
+        return
+    try:
+        owner = pwd.getpwuid(uid).pw_name
+    except KeyError:
+        owner = f"user id {uid}"
+    raise UpdatePreflightError(
+        f"{working_tree} belongs to {owner}, not to {username}, who updates it. "
+        "Check that it is the right checkout and correct its owner before update."
+    )
 
 
 def _existing_safe_directories() -> set[str]:
     completed = subprocess.run(
-        ["git", "config", "--global", "--get-all", "safe.directory"],
+        [*GLOBAL_GIT_CONFIG, "--null", "--get-all", "safe.directory"],
         check=False,
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
     )
     if completed.returncode not in {0, 1}:
+        print(
+            "warning: cannot read Git's global configuration; "
+            "old safe.directory entries may remain",
+            file=sys.stderr,
+        )
         return set()
-    return {line.strip() for line in completed.stdout.splitlines() if line.strip()}
+    return {entry for entry in completed.stdout.split("\0") if entry}
 
 
-def _git_output(cwd: Path, *args: str) -> str | None:
-    completed = subprocess.run(
-        ["git", *args],
-        cwd=cwd,
+def _git_output(
+    checkout_path: Path, *args: str, username: str, options: CommonOptions
+) -> str | None:
+    result = CommandRunner(options.execution).run(
+        ["git", "-C", str(checkout_path), *args],
+        username=username,
+        env=GIT_ENVIRONMENT,
         check=False,
-        capture_output=True,
-        text=True,
+        capture=True,
     )
-    if completed.returncode != 0:
+    if result.returncode != 0 or result.stdout is None:
         return None
-    value = completed.stdout.strip()
-    return value or None
+    return result.stdout.strip() or None

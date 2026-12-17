@@ -26,5 +26,9 @@ class UpdatePreflightError(DeployError):
     """Raised when an update operation requires manual inspection/intervention."""
 
 
+class SourceRepositoryError(DeployError):
+    """Raised when the operator's local source repository cannot be deployed."""
+
+
 class ImportPreflightError(DeployError):
     """Raised when an import operation cannot safely replace project metadata."""

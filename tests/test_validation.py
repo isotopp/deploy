@@ -266,7 +266,11 @@ def test_refuses_local_sources(host, source) -> None:
 def test_accepts_local_sources_relative_to_the_current_directory(host, source) -> None:
     assert host.run(*site("static", source_type="local_git", source=source)) == 0
     resolved = str(Path(source).resolve())
-    assert host.clone() == ["git", "clone", "--", resolved, "/home/demo/checkout"]
+    assert f"-C {shlex.quote(resolved)} bundle create " in host.cmdlog()
+    *options, end_of_options, bundle, checkout = host.clone()
+    assert options[:2] == ["git", "clone"]
+    assert (end_of_options, checkout) == ("--", "/home/demo/checkout")
+    assert bundle.endswith("/source.bundle")
 
 
 @pytest.mark.parametrize("port", ["0", "-1", "65536"])

@@ -4,9 +4,11 @@ import os
 import signal
 import subprocess
 import time
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TextIO
 
 from .errors import CommandExecutionError
 from .runtime import ExecutionContext, RunMode, shell_join
@@ -19,6 +21,8 @@ FOLLOW_STOP_SECONDS = 2.0
 class CommandResult:
     argv: tuple[str, ...]
     returncode: int
+    # Set only when the command really ran and its output was captured.
+    stdout: str | None = None
 
 
 @dataclass
@@ -33,7 +37,14 @@ class CommandRunner:
         username: str | None = None,
         check: bool = True,
         env: dict[str, str] | None = None,
+        capture: bool = False,
+        stdout_path: Path | None = None,
     ) -> CommandResult:
+        """Run a command, or only show it outside live mode.
+
+        `stdout_path` names a new file for the output. It is opened by `deploy` itself,
+        not by `username`.
+        """
         command = tuple(argv)
         effective_command = command
         effective_env = env
@@ -55,6 +66,8 @@ class CommandRunner:
         reporter = self.context.reporter
         started_at: float | None = None
         command_text = shell_join(effective_command)
+        if stdout_path is not None:
+            command_text += f" > {shell_join([str(stdout_path)])}"
         if reporter is not None:
             started_at = reporter.command_started(command_text)
         if self.context.mode is RunMode.LIVE:
@@ -62,13 +75,20 @@ class CommandRunner:
             if effective_env is not None:
                 subprocess_env = os.environ.copy()
                 subprocess_env.update(effective_env)
-            completed = subprocess.run(
-                effective_command,
-                cwd=effective_cwd,
-                check=False,
-                env=subprocess_env,
+            with _output_target(capture, stdout_path) as stdout:
+                completed = subprocess.run(
+                    effective_command,
+                    cwd=effective_cwd,
+                    check=False,
+                    env=subprocess_env,
+                    stdout=stdout,
+                    encoding="utf-8",
+                )
+            result = CommandResult(
+                argv=effective_command,
+                returncode=completed.returncode,
+                stdout=completed.stdout,
             )
-            result = CommandResult(argv=effective_command, returncode=completed.returncode)
             if reporter is not None and started_at is not None:
                 reporter.command_finished(command_text, started_at, completed.returncode)
             if check and completed.returncode != 0:
@@ -79,12 +99,7 @@ class CommandRunner:
             return result
 
         if self.context.mode is RunMode.CONFIGTEST:
-            log_path = self.context.command_log_path()
-            assert log_path is not None
-            log_path.parent.mkdir(parents=True, exist_ok=True)
-            if not log_path.exists():
-                log_path.write_text("#!/bin/sh\nset -eu\n\n", encoding="utf-8")
-            with log_path.open("a", encoding="utf-8") as handle:
+            with self._open_command_log() as handle:
                 if cwd is not None and username is None:
                     handle.write(f"cd {shell_join([str(cwd)])}\n")
                 if env is not None and username is None:
@@ -92,7 +107,7 @@ class CommandRunner:
                         shell_join([f"{key}={value}"]) for key, value in sorted(env.items())
                     )
                     handle.write(f"env {logged_env_prefix} ")
-                handle.write(f"{shell_join(effective_command)}\n")
+                handle.write(f"{command_text}\n")
             if reporter is not None and started_at is not None:
                 reporter.command_finished(command_text, started_at, 0)
             return CommandResult(argv=effective_command, returncode=0)
@@ -100,6 +115,22 @@ class CommandRunner:
         if reporter is not None and started_at is not None:
             reporter.command_finished(command_text, started_at, 0)
         return CommandResult(argv=effective_command, returncode=0)
+
+    def note(self, text: str) -> None:
+        """Show a step that `deploy` performs itself, without an external command."""
+        if self.context.reporter is not None:
+            print(f"verbose: {text}")
+        if self.context.mode is RunMode.CONFIGTEST:
+            with self._open_command_log() as handle:
+                handle.write(f"# deploy itself: {text}\n")
+
+    def _open_command_log(self) -> TextIO:
+        log_path = self.context.command_log_path()
+        assert log_path is not None
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        if not log_path.exists():
+            log_path.write_text("#!/bin/sh\nset -eu\n\n", encoding="utf-8")
+        return log_path.open("a", encoding="utf-8")
 
     def follow(self, commands: Sequence[Sequence[str]]) -> None:
         """Run commands side by side until one ends or the operator presses Ctrl-C.
@@ -140,6 +171,18 @@ class CommandRunner:
                 # A command that could not be started has no process to report.
                 for (command_text, started_at), process in zip(started, processes, strict=False):
                     reporter.command_finished(command_text, started_at, process.returncode)
+
+
+@contextmanager
+def _output_target(capture: bool, path: Path | None) -> Generator[int | None]:
+    if path is None:
+        yield subprocess.PIPE if capture else None
+        return
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
 
 
 def _stop_processes(processes: Sequence[subprocess.Popen[bytes]]) -> None:

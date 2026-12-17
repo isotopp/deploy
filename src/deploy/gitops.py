@@ -23,27 +23,26 @@ def _resolved_source_path(source: str) -> Path:
     return path.resolve()
 
 
-def _safe_directory_args(source_path: Path) -> tuple[str, ...]:
-    git_dir = source_path / ".git"
-    return (str(source_path), str(git_dir))
-
-
-def local_git_safe_directories(
-    project: StaticSiteProject | WsgiSiteProject | GoSiteProject,
-) -> tuple[str, ...]:
-    if project.source_type != "local_git":
-        return ()
-    source_path = _resolved_source_path(project.source)
-    return _safe_directory_args(source_path)
+def local_git_source(project: StaticSiteProject | WsgiSiteProject | GoSiteProject) -> Path:
+    return _resolved_source_path(project.source)
 
 
 def clone_command(
-    project: StaticSiteProject | WsgiSiteProject | GoSiteProject, checkout_path: Path
+    project: StaticSiteProject | WsgiSiteProject | GoSiteProject,
+    checkout_path: Path,
+    *,
+    bundle: Path | None = None,
+    branch: str | None = None,
 ) -> tuple[str, ...]:
-    source = project.source
-    if project.source_type == "local_git":
-        source = str(_resolved_source_path(project.source))
-    return ("git", "clone", "--", source, str(checkout_path))
+    """Clone the source, or for a local tree the bundle that was made from it."""
+    if bundle is not None:
+        # A bundle does not say which branch is checked out in its source.
+        return ("git", "clone", f"--branch={branch}", "--", str(bundle), str(checkout_path))
+    return ("git", "clone", "--", project.source, str(checkout_path))
+
+
+def set_origin_command(source: Path) -> tuple[str, ...]:
+    return ("git", "remote", "set-url", "origin", str(source))
 
 
 def discover_updater(project_root: Path) -> tuple[str, ...] | None:
@@ -86,7 +85,8 @@ def project_working_tree(project: DeployProject) -> Path | None:
     return None
 
 
-def build_update_plan(project: DeployProject) -> UpdatePlan:
+def build_update_plan(project: DeployProject, *, bundle: Path | None = None) -> UpdatePlan:
+    """Plan an update; a local tree is pulled from `bundle` instead of its origin."""
     if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
         return UpdatePlan(
             supported=False,
@@ -105,7 +105,17 @@ def build_update_plan(project: DeployProject) -> UpdatePlan:
         )
 
     commands: list[tuple[str, ...]] = [("git", "reset", "--hard")]
-    commands.append(("git", "pull", "--rebase"))
+    # Git's clean-up must not go on in the background, where files would vanish under `chmod -R`.
+    pull = ("git", "-c", "gc.autoDetach=false")
+    if bundle is None:
+        commands.append((*pull, "pull", "--rebase"))
+    else:
+        source = local_git_source(project)
+        commands.append(set_origin_command(source))
+        # For this one command, Git reads the bundle wherever the configuration says `source`.
+        commands.append(
+            (*pull, "-c", f"url.{bundle}.insteadOf={source}", "pull", "--rebase"),
+        )
     if isinstance(project, WsgiSiteProject):
         commands.append((resolved_uv_executable(), "sync"))
     elif isinstance(project, GoSiteProject):

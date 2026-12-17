@@ -95,7 +95,7 @@ def test_update_safe_accepts_adopted_checkout_matching_origin(monkeypatch, tmp_p
     monkeypatch.setattr("pathlib.Path.exists", lambda self: True)
     monkeypatch.setattr(
         "deploy.source_backed._git_output",
-        lambda cwd, *args: "git@github.com:snackbag/keks.git",
+        lambda checkout_path, *args, **kwargs: "git@github.com:snackbag/keks.git",
     )
 
     ensure_update_safe(project, options)
