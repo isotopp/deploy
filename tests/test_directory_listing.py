@@ -112,7 +112,9 @@ def test_export_and_import_keep_the_setting(projects, fields) -> None:
 
     (projects / "files").unlink()
     assert run(projects, "import", "files", stage=True) == 0
-    assert staged_results(projects) == ({**RECORD, **fields}, SITE_ON if fields else SITE_OFF)
+    # Import never takes over the claim that deploy manages the account.
+    imported = {**RECORD, **fields, "managed_user": False, "managed_checkout": False}
+    assert staged_results(projects) == (imported, SITE_ON if fields else SITE_OFF)
 
 
 @pytest.mark.parametrize("value", ["true", "off", 1, 0, None, []])

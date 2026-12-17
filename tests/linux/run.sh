@@ -4,9 +4,10 @@
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
-image=localhost/deploy-linux-tests
 
-podman build --quiet --tag "$image" --file "$root/tests/linux/Containerfile" "$root"
+# Run the image by its ID. Another checkout may move the tag to its own image.
+image=$(podman build --quiet --tag localhost/deploy-linux-tests \
+    --file "$root/tests/linux/Containerfile" "$root")
 
 # label=disable lets SELinux hosts mount the source without relabelling it.
 exec podman run --rm --network none --security-opt label=disable \
