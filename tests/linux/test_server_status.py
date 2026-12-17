@@ -189,6 +189,23 @@ def test_added_addresses_see_the_page_by_the_address_of_the_server(
     assert request("https://127.0.0.1/server-status", source="127.0.0.3")[0] == 403
 
 
+def test_sp04_added_addresses_work_with_the_file_of_fedora(apache, deploy_cli) -> None:
+    # Nothing but the include of the sites has been added to the file of the package.
+    before = HTTPD_CONF.read_text("utf-8").splitlines()
+    assert not [line for line in before if "server-status" in line]
+
+    succeed(deploy_cli("bootstrap-apache", "--additional-ip", OTHER_MACHINE))
+
+    after = HTTPD_CONF.read_text("utf-8").splitlines()
+    added = [line for line in after if line not in before]
+    assert len(added) == 3 and added[2].startswith("Define server-status-addresses ")
+    assert [line for line in after if line not in added] == before
+    apache.restart()
+    for source in ("127.0.0.1", OTHER_MACHINE):
+        assert shows_internals(request("https://127.0.0.1/server-status", source=source)[1])
+    assert request("https://127.0.0.1/server-status", source="127.0.0.3")[0] == 403
+
+
 def test_plain_bootstrap_closes_both_pages_of_an_old_server(
     apache, old_deploy_cli, deploy_cli, sites
 ) -> None:

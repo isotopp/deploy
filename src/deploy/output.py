@@ -33,6 +33,11 @@ def printable(text: str) -> str:
     )
 
 
+def escape_controls(text: str) -> str:
+    """Escape what a terminal would obey or hide. Letters of all languages stay readable."""
+    return "".join(char if char.isprintable() else printable(char) for char in text)
+
+
 def dump_json(value: Any) -> str:
     """Format a value for people and scripts, without the credentials of a project's source."""
     return json.dumps(_normalize(value), indent=2, sort_keys=True)

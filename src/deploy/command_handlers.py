@@ -32,7 +32,7 @@ from .fs import FileSystem, read_text
 from .gitops import build_update_plan, local_git_source
 from .models import CustomProject, DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
 from .notices import warn
-from .output import dump_json
+from .output import dump_json, escape_controls
 from .project_store import ProjectStore
 from .runner import CommandResult, CommandRunner
 from .runtime import RunMode, shell_join
@@ -720,7 +720,7 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
                         unit, removal.username, options, force=force
                     )
             with reporter.step("save account") if reporter else _noop_context():
-                save_account(removal, options)
+                removal = save_account(removal, options)
             backup_archive = removal.archive
         except (BackupError, CommandExecutionError) as exc:
             if not force:
@@ -878,7 +878,7 @@ def update_project(name: str, options: CommonOptions) -> int:
     if plan.working_tree is not None:
         print(f"working_tree: {plan.working_tree}")
     for command in commands:
-        print("command:", " ".join(command))
+        print("command:", escape_controls(" ".join(command)))
     if options.execution.command_log_path() is not None:
         print(f"command_log: {options.execution.command_log_path()}")
     return 0

@@ -248,7 +248,7 @@ def test_documented_command_protects_a_go_site(old_deploy_cli, guide, apache) ->
     # Nothing listens on the port, so an address that Apache passes on answers 503.
     assert apache.get("wiki.example.net", "/.env").status == 503
 
-    listed = guide.succeed("grep -l '\"type\": \"go_site\"' /etc/projects/*")
+    listed = guide.succeed("grep -lE '\"type\": \"(static|wsgi|go)_site\"' /etc/projects/*")
     assert listed == "/etc/projects/wiki\n"
     guide.succeed("deploy restart wiki")
     apache.restart()

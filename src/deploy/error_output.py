@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .credentials import hide_credentials
 from .errors import ApacheConfigError, CommandExecutionError, DeployError
+from .output import escape_controls
 
 ISSUES = "https://github.com/isotopp/deploy/issues"
 NOT_UNDONE = "What deploy did before this error was not undone."
@@ -74,8 +75,13 @@ def describe_error(error: BaseException, *, changing: bool) -> ErrorReport:
         notes.append(error.notice)
         apache = error.details
     return ErrorReport(
-        kind, hide_credentials(message), tuple(hide_credentials(note) for note in notes), apache
+        kind, _for_terminal(message), tuple(_for_terminal(note) for note in notes), apache
     )
+
+
+def _for_terminal(text: str) -> str:
+    """Hide credentials. Names of files can be chosen by a site, so escape control characters."""
+    return "\n".join(escape_controls(line) for line in hide_credentials(text).split("\n"))
 
 
 def print_error(
@@ -92,7 +98,7 @@ def print_error(
     lines = [f"error: {report.message}", *report.notes]
     if error is not None:
         # This includes the causes of the error and their messages.
-        lines.insert(0, hide_credentials("".join(traceback.format_exception(error))).rstrip())
+        lines.insert(0, _for_terminal("".join(traceback.format_exception(error))).rstrip())
     _print_if_possible("\n".join(lines), sys.stderr)
     if json_output:
         print_error_document(report, mode=mode)
