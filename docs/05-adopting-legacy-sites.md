@@ -36,7 +36,7 @@ There is no reason to adopt `redirect`, `proxy`, or `custom`, because they do no
 `adopt`:
 
 - verifies the user exists and is a normal user, not a system account such as `apache`
-- verifies the home directory exists
+- verifies the home directory exists and is the home of that user
 - verifies the checkout path exists
 - writes the project record
 - writes the Apache site file

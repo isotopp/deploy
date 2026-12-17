@@ -29,7 +29,9 @@
 - `deploy` reads project JSON from `/etc/projects/<project>`
 - `deploy` writes Apache snippets to `/etc/httpd/conf.sites.d/<hostname>.conf`
 - Confirmed generated forms:
-  - `Use ProxyVHost <hostname> <port>`
+  - `Use StaticVHost <hostname> <appdir>`, after `Define listing-<hostname>` if the record has `directory_listing: true`
+  - `Use ProxyVHost <hostname> <port>` for local HTTP upstreams and `go` sites
+  - `Use ProxyHttpVHost <hostname> <upstream>` and `Use ProxyHttpsVHost <hostname> <upstream> "<ca_file>"`
   - `Use PyApp <hostname> <project> <appdir> <unixuser> <unixgroup>`
-  - `Use VHost <hostname>`
   - `Use RedirectVHost <hostname> <to_hostname>`
+- `deploy bootstrap-apache` writes these macros to `/etc/httpd/conf.d/macros.conf`. It also writes `VHost <hostname>` and `ServeFiles <docroot>` for hand-written sites

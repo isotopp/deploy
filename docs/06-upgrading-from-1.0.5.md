@@ -1,0 +1,404 @@
+# Upgrading From 1.0.5 Or Earlier
+
+Version 1.1.0 closes serious security holes. **Installing it is not enough.** Your sites
+stay exposed until you have also finished step 2.
+
+Do steps 1 and 2 now. They take a few minutes. Then work through the rest in order. Until
+you have finished step 1, do not run `deploy update`.
+
+Run all commands as root. The examples use a site `blog` with the address
+`www.example.net`, the Unix user `blog` and the checkout `/home/blog/checkout`. Replace
+these with your own values.
+
+If you already think that somebody broke into the server, read
+[step 7](#step-7-check-whether-somebody-became-root) first.
+
+## What Was Wrong
+
+| Problem | Who is affected |
+|---|---|
+| Apache served every file in a site's checkout. Anybody could download the Git history (`.git`), files such as `.env`, and any password or token in them. | Every `static` site. For `wsgi` sites, only hidden files in the `static` directory. |
+| `deploy update` trusted the site's files too much. Somebody who could push to the site's repository, or had broken into the site, could become root. | `static` and `wsgi` sites, and every site made from a Git tree on the same server (`"source_type": "local_git"`). The risk is highest if people you do not fully trust could push. |
+| Files in your own source repository could end up belonging to the site's user, who could then change them. | Sites made from a Git tree on the same server. |
+| Project records and imported files were hardly checked. | Everybody who imported a file from somebody else. |
+
+`proxy` and `redirect` projects do not have the first three problems. If a `custom` project
+serves files, [look at its fragment](#sites-with-their-own-apache-configuration).
+
+This command shows the type and source of each project:
+
+```sh
+grep -E '"(type|source_type|source|github)":' /etc/projects/*
+```
+
+## Step 1: Install The New Version
+
+```sh
+cd ~/Source/deploy
+git pull
+uv tool install --reinstall .
+deploy version
+```
+
+The last command must print `1.1.0`. If it prints something else, `deploy` was installed
+in another way or for another user. `command -v deploy` shows which one you are running.
+If Git complains about "dubious ownership", another user owns the directory. Run `git pull`
+as that user.
+
+## Step 2: Hide Private Files
+
+The rules for Apache are in a file that `deploy` writes only when you ask for it. First
+look at what will change:
+
+```sh
+deploy --configtest /root/upgrade bootstrap-apache
+diff -u /etc/httpd/conf.d/macros.conf /root/upgrade/etc/httpd/conf.d/macros.conf
+```
+
+Lines with `-` go away and lines with `+` are new. If you see lines with `-` that you
+wrote yourself, save them. `deploy` replaces the whole file. Then apply the change:
+
+```sh
+deploy bootstrap-apache
+apachectl configtest
+```
+
+Do not use `--all` here. It would replace your whole Apache configuration.
+
+`apachectl configtest` must print `Syntax OK`. If it reports an error, do not restart.
+Apache keeps running with the old rules until you have corrected the line that it names.
+If it prints `Syntax OK`, restart Apache:
+
+```sh
+systemctl restart httpd
+```
+
+Now check each static site:
+
+```sh
+curl -sI https://www.example.net/.git/config
+curl -sI https://www.example.net/.env
+curl -sI https://www.example.net/
+```
+
+The first line of the answer must contain `403` for the first two, also if the site has no
+such file. The last one must work as before. Some other addresses may now answer 403 too,
+such as directory listings. [What Works Differently](#what-works-differently) explains why.
+
+### Sites With Their Own Apache Configuration
+
+The new rules do not reach Apache configuration that you wrote yourself, in a `custom`
+project or in a file of your own. If it serves files from a directory, add
+[`Use ServeFiles`](04-site-types.md#when-to-use-custom-instead-of-a-typed-site) or make
+sure that there is nothing private in that directory. The same is true for `/var/www/html`.
+Check these sites with the `curl` commands above.
+
+## Step 3: Replace Exposed Secrets
+
+Hiding a file does not help if somebody has already copied it. Scanners look for `.git`
+and `.env` all the time. So treat every secret that a static site published as stolen.
+
+This command shows requests that got such a file:
+
+```sh
+zgrep -hE '/[.](git|env)[^"]*" 200 ' $(find /var/log/httpd -name 'access*')
+```
+
+Any line means that somebody downloaded something. No line proves nothing, because old
+logs are deleted and an address can be written in other ways.
+
+Make a list of the passwords, tokens and keys that were
+
+- in the repository, **including every old commit**. Deleting a file from Git does not
+  delete it from the history.
+- in files in the checkout, such as `.env`, also if Git does not know them
+- in the address of the repository, as in `https://<token>@github.com/...`
+
+For each one, create a new secret where it came from, put it in place, and switch the old
+one off. If the repository itself was private, its whole contents may be known now.
+
+### A Token In The Repository Address
+
+Switch the token off at GitHub. Then give the server a deploy key, which can only read this
+one repository. Create it as the site's user:
+
+```sh
+sudo -H -u blog ssh-keygen -t ed25519 -N '' -f /home/blog/.ssh/id_ed25519
+cat /home/blog/.ssh/id_ed25519.pub
+```
+
+Add the line that `cat` prints at GitHub, under "Deploy keys" in the settings of the
+repository. Leave "Allow write access" off. Connect once, and compare the fingerprint with
+the one that GitHub publishes before you answer `yes`:
+
+```sh
+sudo -H -u blog ssh -T git@github.com
+```
+
+Then write the new address, without a token, in two places: as `source` in
+`/etc/projects/blog`, and in the checkout:
+
+```sh
+sudo -H -u blog git -C /home/blog/checkout remote set-url origin git@github.com:kris/blog.git
+```
+
+## Step 4: Correct Refused Records
+
+The new version checks every project record and refuses some that 1.0.5 accepted. Their
+sites stay online, but `deploy` cannot manage them until you correct the record.
+
+```sh
+deploy show projects
+```
+
+Each refused record has the type `<invalid>`. Below the list, a warning names the field and
+says what is allowed. If there is none, go on with step 5. Otherwise edit the file
+`/etc/projects/<name>`:
+
+| What is refused | What to do |
+|---|---|
+| A source with `http://` or `git://`. Others could change the code on its way to you. | Use the `https://` or SSH address. |
+| A source with `file://` | Write the plain path, such as `/srv/blog`, and set `source_type` to `local_git`. |
+| A `to_hostname` with a port or a path | Write the host name only. For anything else, use a `custom` project. |
+| A host name that is an IP address, or has an underscore, a wildcard or a dot at the end | Use a normal host name, see below. For a wildcard, create one project for each name. |
+| A `project_dir` of `.` or with a part that starts with a dot | Create the site again, see below. |
+| A project name, user, home or directory with other characters, such as spaces, `@` or accents | Create the site again, see below. |
+| A home in a system directory, such as `/etc` | Create the site again, see below. |
+
+The [field rules](04-site-types.md#field-rules) have all details.
+
+If you changed a source, change it in the checkout too, as in
+[step 3](#a-token-in-the-repository-address), with the new `source` at the end.
+
+If you change the host name of a project, remove its old Apache file, such as
+`/etc/httpd/conf.sites.d/my_site.example.net.conf`. If `deploy` created the account, update
+its comment too. `deploy delete` compares it before it removes an account:
+
+```sh
+usermod -c 'Website owner www.example.net' blog
+```
+
+### Sources Without A Full Path
+
+A Git tree on this server should be named by its full path, such as
+`/home/kris/Source/blog`. Version 1.0.5 also stored paths such as `../blog` or `~/blog`.
+They lead somewhere else if you run `deploy` from another directory or as another user.
+`deploy` still accepts such a record, so check the projects that `deploy show projects`
+lists:
+
+```sh
+grep '"source":' /etc/projects/*
+```
+
+A path must start with `/`. Addresses such as `https://...` and `git@github.com:...` are
+fine. Where a path does not start with `/`, write the full path into `"source"` in
+`/etc/projects/<name>`. The checkout remembers which path was used before:
+
+```sh
+sudo -H -u blog git -C /home/blog/checkout remote get-url origin
+```
+
+Do this before you update the site. `deploy update` still works with an old path, but it
+prints a warning with the path that it uses, and the checkout then remembers that one.
+
+### Apply The Corrections
+
+When `deploy show projects` prints no more warnings, apply each changed record. This also
+restarts Apache:
+
+```sh
+deploy restart shortlink
+```
+
+To create a site again, remove the project with `deploy delete <name>` and run
+`deploy create` with a new user name. The site is offline in between. Deleting a refused
+record leaves the old account and its files alone. Remove them yourself when the new site
+works and you need nothing from them.
+
+## Step 5: Check Your Own Repositories
+
+Skip this step if no site has a Git tree on this server as its source. Otherwise do it once
+for each of these trees. The example belongs to the user `kris`. Earlier versions could give
+some of its Git files to the site's user. For a bare repository, leave out `/.git`.
+
+```sh
+find /home/kris/Source/blog/.git ! -user kris
+```
+
+If this prints nothing, no file has to be given back. Otherwise take the files back:
+
+```sh
+chown -R kris:kris /home/kris/Source/blog/.git
+```
+
+Run `find` again. It must print nothing now. In both cases, let Git check that no file was
+damaged or changed:
+
+```sh
+sudo -u kris git -C /home/kris/Source/blog fsck
+```
+
+Lines that start with `dangling` are harmless. If Git reports an error or something
+`missing` or `corrupt`, do not deploy from this repository any more. Replace it with a good
+copy, for example from GitHub or from your own computer.
+
+## Step 6: Update Your Sites
+
+Update each `static`, `wsgi` and `go` site once:
+
+```sh
+deploy update blog
+```
+
+This delivers new commits as usual. It also cleans up in the checkout:
+
+- If the source is a Git tree on this server, files that belong to root are given to the
+  site's user. Private files, which only root can read, stay as they are, and a warning
+  names them.
+- `deploy` used to tell root's Git to trust the checkout. That setting is removed.
+
+Sites that were deleted earlier can leave such a setting behind. This shows what is left:
+
+```sh
+git config --global --get-all safe.directory
+```
+
+`deploy` keeps the entries for your own repositories. If there is one for the checkout of a
+site that no longer exists, remove it:
+
+```sh
+git config --global --fixed-value --unset-all safe.directory /home/oldsite/checkout
+```
+
+If `update` refuses a Git tree on this server, see
+[What Works Differently](#what-works-differently).
+
+## Step 7: Check Whether Somebody Became Root
+
+**No check can prove that nobody did.** Somebody with root access can remove all traces. But
+if you find something, you know. Take this step seriously if people you do not fully trust
+could push to a site's repository, or if a site was ever broken into.
+
+### File Permissions
+
+One way to abuse `deploy update` left private system files readable for every user of the
+server. Look at the most important ones:
+
+```sh
+stat -c '%a %U:%G %n' /etc/shadow /etc/gshadow /etc/sudoers /root
+```
+
+On Fedora and RHEL, the numbers must be `0`, `0`, `440` and `550`. Next, compare all
+installed packages with the files on disk. This can take some minutes:
+
+```sh
+rpm -Va 2>/dev/null | grep '^.M'
+```
+
+Each line is a file or directory whose permissions differ from its package. One or two are
+normal, such as `/etc/machine-id`, and so are files that you changed yourself. Many lines
+from the same directory are a bad sign. Packages do not know about your private keys, so
+look for those that every user can read:
+
+```sh
+find /etc /root /home /srv /opt /var -xdev -type f -perm -004 -exec grep -lE 'BEGIN ([A-Z]+ )*PRIVATE KEY' {} +
+```
+
+It should print nothing. Also look at `ls -ld /home/*`. Only the homes of sites should
+be open to others, normally with `drwx--x--x`.
+
+### Other Traces
+
+```sh
+awk -F: '$3 == 0' /etc/passwd
+cat /root/.ssh/authorized_keys
+ls -lt /etc/systemd/system /etc/cron.d
+find /home -path '*/.git/hooks/*' ! -name '*.sample'
+```
+
+- The first command must print only the line for `root`.
+- `authorized_keys` must contain only your own keys.
+- Do you know the newest services and cron jobs?
+- The last command should print nothing. A program there may be harmless in your own
+  repository. In the checkout of a site, nobody should have put one.
+
+Also look at `pyproject.toml` in each site's repository, and at its old versions. An
+`updater` should only build the site. It has no business with system services.
+
+### If You Find Something
+
+If files were opened, or you find a key, account, service or program that nobody can
+explain, assume that somebody had root access. Such a server cannot be cleaned reliably.
+**Rebuild it.** Ask somebody with experience to help you.
+
+1. Take the server off the network. Keep a copy of its disk if you want to find out what
+   happened.
+2. Install a new server. Do not copy programs, system files or settings from the old one.
+3. Get the sites from repositories you trust. Check who can push to them, and read the
+   latest commits. Look at data from the old server before you copy it.
+4. Replace every password, token, SSH key and TLS key that was on the old server. Change
+   passwords that you also used elsewhere.
+5. Tell the other people who had an account or data on the server.
+
+If you cannot rebuild the server today, repair the permissions until then. This does not
+make it trustworthy again. `rpm -qf` names the package of a file, and `rpm --restore` puts the
+permissions of that package back:
+
+```sh
+rpm -qf /etc/shadow /etc/sudoers
+rpm --restore setup sudo
+chmod 000 /etc/shadow- /etc/gshadow-
+```
+
+Do the same for the packages of the other files in the list. `rpm --restore` also undoes
+permissions that you changed on purpose. Files without a package need `chmod`: `chmod 600`
+for a private key, `chmod 700` for the home of a person.
+
+## What Works Differently
+
+- **Directory listings are off.** A directory without `index.html` answers 403. For a
+  download site, [turn them on](04-site-types.md#directory-listings), after step 2.
+- **Symbolic links to files of another user answer 403**, for example to a shared
+  directory for pictures. Copy the files into the site.
+- **WSGI applications** see `/var/www/<hostname>` as `DOCUMENT_ROOT`, not the checkout.
+  Apache serves only `/static` from the checkout.
+- **Git trees on this server** need at least one commit and their full history. To create
+  a site, they also need a checked-out branch. `deploy` says what is missing.
+  [Local Source Trees](03-site-lifecycle.md#local-source-trees) has the details.
+- **The updater** comes from the commit that was just pulled, not from the one before. If
+  `pyproject.toml` cannot be read, `deploy` stops. See [Updater](03-site-lifecycle.md#updater).
+- **Full paths for Git trees on this server.** `create` and `adopt` still accept a path such
+  as `../blog` or `~/blog`, but store the full path. `import` refuses it.
+- **`adopt` refuses system accounts**, as `import` does: `root`, `apache`, and every account
+  whose user ID is not in the range for normal users. Sites that you adopted earlier keep
+  working.
+- **`import`** wants an existing normal account and checkout, and shows you the fragment of
+  a `custom` project before it installs it. See [Import](03-site-lifecycle.md#import).
+
+## If You Run `deploy` From Scripts
+
+- **`import` of a `custom` project** needs `--accept-fragment`. Without it, a script stops
+  with exit status 1 and nothing is changed. The option accepts whatever is in the file, so
+  use it only for files that nobody else can change.
+- **`import` of a `static`, `wsgi` or `go` site** fails unless the account and the checkout
+  exist. The account must have a normal user ID. On a new server, use `create`, or prepare
+  both first. `import` also ignores `managed_user` and `managed_checkout` in the file.
+- **`import` needs the full path** of a Git tree on this server. Correct `source` in files
+  that you exported with 1.0.5.
+- **`adopt`** fails for accounts outside the range `UID_MIN` to `UID_MAX` in
+  `/etc/login.defs`. `--dry-run` and `--configtest` refuse only `root` and `apache`.
+- **`bootstrap-apache`** still does not check the configuration or restart Apache. A script
+  must do both, or the new rules have no effect:
+
+  ```sh
+  deploy bootstrap-apache && apachectl configtest && systemctl restart httpd
+  ```
+
+- **Refused values:** commands that 1.0.5 accepted can now fail with exit status 1, before
+  they change anything. `deploy show projects` still ends with status 0 if a record is
+  invalid. Look for the type `<invalid>`.
+- **Warnings** of `show projects`, `export` and `update`, and the fragment that `import`
+  shows, go to standard error. So `deploy --json show` prints only JSON to standard output.
+- **`logs`** ends with status 0 after Ctrl-C.
+- **`commands` in the JSON output of `update`** lists what really ran. In a preview it has
+  `<updater named in ..., if any>` instead of the updater.

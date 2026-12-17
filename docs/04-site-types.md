@@ -85,7 +85,7 @@ The record stores `"directory_listing": true`. Without this field, listings are 
 remove the field in `/etc/projects/<name>`, then run `deploy restart <name>`.
 
 After upgrading `deploy`, run `deploy bootstrap-apache`
-[as described for upgrades](01-installation-and-bootstrap.md#upgrading-a-running-server)
+[as described for upgrades](06-upgrading-from-1.0.5.md#step-2-hide-private-files)
 before you turn listings on. With older macros, the option has no effect, and Apache and
 all sites keep working. Macros from version 1.0.5 and earlier list directories on every
 static site, whatever the setting.

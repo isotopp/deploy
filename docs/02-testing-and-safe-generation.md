@@ -143,6 +143,9 @@ Arguments go to `pytest`, for example `tests/linux/run.sh -k smoke -x`. The firs
 build downloads packages and needs a network connection. The container itself has
 no network, sees the source read-only and is removed after the run.
 
+The upgrade tests start from the real version 1.0.5, which `run.sh` takes from the Git
+history. So it needs a full clone, not a shallow one or a downloaded archive.
+
 These tests create users and change `/etc`, so they run only where the test image
 has left its marker file. Anywhere else, even as root, they are skipped.
 Plain `uv run pytest` lists them with the reason:
@@ -157,6 +160,7 @@ from `tests/linux/conftest.py` are available:
 - `deploy_cli("create", "static", ...)` runs the real command line as root and
   returns the completed process. Users, homes, Apache and systemd configuration
   are put back after each test.
+- `old_deploy_cli(...)` does the same with version 1.0.5.
 - `systemctl.calls()` lists the calls `deploy` made to a stub `systemctl`, which
   always succeeds. The container runs no systemd.
 - `source_repository({"index.html": "hello"})` creates a Git repository under

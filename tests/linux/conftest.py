@@ -42,6 +42,8 @@ def clean_system(linux_container: None, tmp_path: Path) -> Iterator[None]:
     for user in pwd.getpwall():
         if user.pw_name not in users:
             subprocess.run(["userdel", "-f", user.pw_name], check=True)
+            # A later user of this name may get another user ID, and userdel would complain.
+            _remove(Path("/var/spool/mail") / user.pw_name)
     for path in set(Path("/home").iterdir()) - homes:
         _remove(path)
     for path in SYSTEM_PATHS:
@@ -86,11 +88,15 @@ def systemctl(linux_container: None, tmp_path: Path) -> StubSystemctl:
     return stub
 
 
-@pytest.fixture
-def deploy_cli(
-    clean_system: None, systemctl: StubSystemctl
-) -> Callable[..., subprocess.CompletedProcess[str]]:
-    """Run the real command line as root, with the stub `systemctl` first in PATH."""
+DeployCommand = Callable[..., subprocess.CompletedProcess[str]]
+# tests/linux/run.sh mounts the source of this version from the Git history.
+OLD_SOURCE = Path("/opt/deploy-1.0.5/src")
+
+
+def _deploy_command(systemctl: StubSystemctl, source: Path | None = None) -> DeployCommand:
+    environment = {**os.environ, "PATH": f"{systemctl.directory}:{os.environ['PATH']}"}
+    if source is not None:
+        environment["PYTHONPATH"] = str(source)
 
     def run(*args: str, cwd: str = "/") -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -98,13 +104,27 @@ def deploy_cli(
             cwd=cwd,
             # A hang is a failure, not a reason to stop the whole run.
             timeout=120,
-            env={**os.environ, "PATH": f"{systemctl.directory}:{os.environ['PATH']}"},
+            env=environment,
             capture_output=True,
             text=True,
             check=False,
         )
 
     return run
+
+
+@pytest.fixture
+def deploy_cli(clean_system: None, systemctl: StubSystemctl) -> DeployCommand:
+    """Run the real command line as root, with the stub `systemctl` first in PATH."""
+    return _deploy_command(systemctl)
+
+
+@pytest.fixture
+def old_deploy_cli(clean_system: None, systemctl: StubSystemctl) -> DeployCommand:
+    """Run the real deploy 1.0.5 as root, in the same way."""
+    assert (OLD_SOURCE / "deploy/cli.py").is_file(), "run the tests with tests/linux/run.sh"
+    assert not (OLD_SOURCE / "deploy/validation.py").exists(), "this is not deploy 1.0.5"
+    return _deploy_command(systemctl, OLD_SOURCE)
 
 
 @dataclass(frozen=True)
