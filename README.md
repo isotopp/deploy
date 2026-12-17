@@ -2,6 +2,8 @@
 
 This directory contains sysadmin-oriented documentation for `deploy`.
 
+**New to servers? Read the [Safety Guide](./docs/07-safety-guide.md) first.** It is one page.
+
 Recommended reading order:
 
 1. [Installation And Bootstrap](./docs/01-installation-and-bootstrap.md)
@@ -10,6 +12,7 @@ Recommended reading order:
 4. [Site Types](./docs/04-site-types.md)
 5. [Adopting Legacy Sites](./docs/05-adopting-legacy-sites.md)
 6. [Upgrading From 1.0.5 Or Earlier](./docs/06-upgrading-from-1.0.5.md)
+7. [Safety Guide](./docs/07-safety-guide.md)
 
 ## Upgrading
 
