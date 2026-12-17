@@ -43,6 +43,8 @@ version, because `bootstrap-apache` needs a new option and some scripts must cha
   in `/home`.
 - **`--json`** prints errors as JSON too. Check the exit status before you read other fields. The
   output of other programs goes to standard error.
+- **`create`, `adopt`, `import` and `restart`** can take up to two minutes, because they wait for
+  the certificate. If it does not come, they end with status 0 and a warning.
 - **Linked files:** if you made a file of Apache or a project record a symbolic link, `deploy`
   replaces the link with a normal file.
 - **Root** is needed for all commands that change the server. They stop at once without it.
@@ -92,6 +94,10 @@ The upgrade guide has [the details for scripts](docs/06-upgrading-from-1.0.5.md#
   before it restarts it. If Apache refuses it or does not start, `deploy` puts the old files back
   and says [what you must do](docs/03-site-lifecycle.md#if-apache-refuses-a-change): on the screen,
   at each login, in the system log and by mail to `root`.
+- **A new site has its certificate** when `create` ends. Before, `deploy` gave it five seconds,
+  which was often too short. If no certificate comes, `deploy`
+  [says why](docs/03-site-lifecycle.md#if-the-certificate-does-not-come). Other commands take
+  less than a second now instead of six.
 - **`delete` does not lose data.** The [backup](docs/03-site-lifecycle.md#backups) contains the
   checkout, and no backup replaces an older one. Without a complete backup, the account and
   its files stay.
