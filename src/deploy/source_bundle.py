@@ -10,8 +10,6 @@ from __future__ import annotations
 import grp
 import pwd
 import secrets
-import signal
-import threading
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -19,14 +17,13 @@ from pathlib import Path
 from .command_common import CommonOptions
 from .errors import SourceRepositoryError
 from .gitops import local_git_source
-from .models import GoSiteProject, StaticSiteProject, WsgiSiteProject
+from .models import SourceBackedProject
 from .runner import CommandRunner
+from .signals import ignore_ctrl_c
 
 # Not /tmp, which is often a small RAM disk.
 BUNDLE_PARENT = Path("/var/tmp")
 BRANCH_PREFIX = "refs/heads/"
-
-SourceBackedProject = StaticSiteProject | WsgiSiteProject | GoSiteProject
 
 
 def bundle_path_for(project: SourceBackedProject) -> Path | None:
@@ -110,7 +107,7 @@ def source_bundle(
         runner.run(["chmod", "u=rwX,g=rX,o=", *paths])
         yield
     finally:
-        with _ignore_ctrl_c():
+        with ignore_ctrl_c():
             runner.run(["rm", "-rf", str(bundle.parent)], check=False)
 
 
@@ -144,15 +141,3 @@ def _primary_group(username: str) -> str:
     except KeyError:
         # Before a live run has created the account. useradd names the group after it.
         return username
-
-
-@contextmanager
-def _ignore_ctrl_c() -> Generator[None]:
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-    previous_handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
-    try:
-        yield
-    finally:
-        signal.signal(signal.SIGINT, previous_handler)

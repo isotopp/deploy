@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 import pwd
 import subprocess
-import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -37,13 +36,19 @@ from .gitops import (
     set_origin_command,
     updater_from_toml,
 )
-from .models import DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
+from .models import (
+    DeployProject,
+    GoSiteProject,
+    SourceBackedProject,
+    StaticSiteProject,
+    WsgiSiteProject,
+)
+from .output import warn
 from .ownership import return_root_owned_files
 from .runner import CommandRunner, OutputLimit
 from .runtime import RunMode, shell_join
 from .site_paths import follow_links_of_root
 from .source_bundle import (
-    SourceBackedProject,
     bundle_path_for,
     require_source_branch,
     source_bundle,
@@ -64,7 +69,7 @@ MAX_PATHS_SHOWN = 10
 
 
 def ensure_fresh_source_backed_target(project: DeployProject, options: CommonOptions) -> None:
-    if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
+    if not isinstance(project, SourceBackedProject):
         return
 
     if options.execution.mode is not RunMode.LIVE:
@@ -72,7 +77,7 @@ def ensure_fresh_source_backed_target(project: DeployProject, options: CommonOpt
 
     assert project.home is not None
     home_path = Path(project.home)
-    checkout_path = home_path / project.project_dir
+    checkout_path = project.checkout
 
     # No project uses the account: that was checked before.
     try:
@@ -109,7 +114,7 @@ def _existing_user_advice(project: SourceBackedProject, user: pwd.struct_passwd)
 
 
 def ensure_adoptable_source_backed_target(project: DeployProject, options: CommonOptions) -> None:
-    if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
+    if not isinstance(project, SourceBackedProject):
         return
     live = options.execution.mode is RunMode.LIVE
     refuse_system_account(project.username, live=live)
@@ -118,7 +123,7 @@ def ensure_adoptable_source_backed_target(project: DeployProject, options: Commo
 
     assert project.home is not None
     home_path = Path(project.home)
-    checkout_path = home_path / project.project_dir
+    checkout_path = project.checkout
 
     try:
         user_record = pwd.getpwnam(project.username)
@@ -155,12 +160,12 @@ class MadeByCreate:
 def provision_source_backed_project(
     project: DeployProject, options: CommonOptions, made: MadeByCreate
 ) -> None:
-    if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
+    if not isinstance(project, SourceBackedProject):
         return
 
     assert project.home is not None
     home_path = Path(project.home)
-    checkout_path = home_path / project.project_dir
+    checkout_path = project.checkout
     runner = CommandRunner(options.execution)
 
     # Before anything is created: a source that cannot be deployed leaves nothing behind.
@@ -200,8 +205,7 @@ def read_updater(project: SourceBackedProject, options: CommonOptions) -> tuple[
 
     Without live execution nothing is read, and the result describes the updater.
     """
-    assert project.home is not None
-    path = Path(project.home) / project.project_dir / "pyproject.toml"
+    path = project.checkout / "pyproject.toml"
     problem = f"project {project.name}: cannot use {path}"
     try:
         result = CommandRunner(options.execution).run(
@@ -235,12 +239,9 @@ def remove_old_safe_directories(
 
     Root's Git configuration is read in every mode, so a preview shows the real commands.
     """
-    if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
+    if not isinstance(project, SourceBackedProject):
         return []
-    home_path = source_backed_home(project)
-    if home_path is None:
-        return []
-    checkout_path = home_path / project.project_dir
+    checkout_path = source_backed_home(project) / project.project_dir
     runner = CommandRunner(options.execution)
     existing = _existing_safe_directories()
     warnings: list[str] = []
@@ -254,17 +255,17 @@ def remove_old_safe_directories(
             ],
             check=not force,
         )  # fmt: skip
-        warnings.extend(_forced_warnings(result, force))
+        warnings.extend(result.forced_warnings())
     return warnings
 
 
 def return_old_root_files(project: DeployProject, options: CommonOptions) -> None:
     """Let the site user change what root's pulls left in the checkout up to 1.0.5."""
-    if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
+    if not isinstance(project, SourceBackedProject):
         return
     if project.source_type != "local_git" or project.home is None:
         return
-    checkout_path = Path(project.home) / project.project_dir
+    checkout_path = project.checkout
     CommandRunner(options.execution).note(
         f"give files in {checkout_path} that belong to root to {project.username}, "
         "except private and hard-linked ones"
@@ -277,10 +278,7 @@ def return_old_root_files(project: DeployProject, options: CommonOptions) -> Non
     )
     for path in left_alone[:MAX_PATHS_SHOWN]:
         # The site chooses the names, which must not control the terminal.
-        print(
-            f"warning: {str(path)!r} belongs to root and only root can read it; left unchanged",
-            file=sys.stderr,
-        )
+        warn(f"{str(path)!r} belongs to root and only root can read it; left unchanged")
     _warn_about_more_paths(len(left_alone))
 
 
@@ -303,7 +301,6 @@ class AccountRemoval:
 def account_paths(project: SourceBackedProject) -> tuple[Path, ...]:
     """Return everything that a backup of this account must contain, as found on this machine."""
     home = source_backed_home(project)
-    assert home is not None
     account = _find_account(project.username)
     if account is None:
         return (home,)
@@ -318,7 +315,6 @@ def account_paths(project: SourceBackedProject) -> tuple[Path, ...]:
 def _checkout_not_saved(project: SourceBackedProject, paths: tuple[Path, ...]) -> list[str]:
     """Warn if `paths` have only a link to the checkout."""
     home = source_backed_home(project)
-    assert home is not None
     checkout = home / project.project_dir
     for path in (*reversed(checkout.parents), checkout):
         inside = any(saved in path.parents for saved in paths)
@@ -338,7 +334,7 @@ def plan_account_removal(
     `other_project` uses the account or home too. Raises BackupError if the account should go
     but cannot be saved. Nothing has been changed then.
     """
-    if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
+    if not isinstance(project, SourceBackedProject):
         return None, []
     username = project.username
     if other_project is not None:
@@ -347,7 +343,6 @@ def plan_account_removal(
             f"{other_project} uses them too"
         ]
     home = source_backed_home(project)
-    assert home is not None
     live = options.execution.mode is RunMode.LIVE
     account = _find_account(username) if live else None
     # A preview may run on another machine, so it shows only what the record says.
@@ -450,8 +445,6 @@ def normalize_static_site_permissions(project: DeployProject, options: CommonOpt
     if not isinstance(project, StaticSiteProject):
         return
     home_path = source_backed_home(project)
-    if home_path is None:
-        return
     checkout_path = home_path / project.project_dir
     owned = ("-user", project.username)
 
@@ -492,26 +485,16 @@ def _change_modes(
     unchanged = [name for name in (result.stdout or "").split("\0") if name]
     for name in unchanged[:MAX_PATHS_SHOWN]:
         # The site chooses the names, which must not control the terminal.
-        print(
-            f"warning: {project.username} cannot open {name!r} to everybody, because it belongs "
-            "to another user or is protected; Apache may be unable to read it",
-            file=sys.stderr,
+        warn(
+            f"{project.username} cannot open {name!r} to everybody, because it belongs "
+            "to another user or is protected; Apache may be unable to read it"
         )
     _warn_about_more_paths(len(unchanged))
 
 
 def _warn_about_more_paths(count: int) -> None:
     if count > MAX_PATHS_SHOWN:
-        print(
-            f"warning: the same is true for {count - MAX_PATHS_SHOWN} more paths",
-            file=sys.stderr,
-        )
-
-
-def _forced_warnings(result, force: bool) -> list[str]:
-    if not force or result.returncode == 0:
-        return []
-    return [f"forced cleanup command failed ({result.returncode}): {' '.join(result.argv)}"]
+        warn(f"the same is true for {count - MAX_PATHS_SHOWN} more paths")
 
 
 def managed_user_gecos(hostname: str) -> str:
@@ -524,12 +507,12 @@ def managed_user_matches_hostname(*, gecos: str, hostname: str) -> bool:
 
 
 def ensure_update_safe(project: DeployProject, options: CommonOptions) -> None:
-    if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
+    if not isinstance(project, SourceBackedProject):
         return
     if options.execution.mode is not RunMode.LIVE:
         return
 
-    working_tree = Path(project.home or "") / project.project_dir
+    working_tree = project.checkout
     git_dir = working_tree / ".git"
     if not git_dir.exists():
         raise UpdatePreflightError(
@@ -597,11 +580,7 @@ def _existing_safe_directories() -> set[str]:
     except OSError:  # Without Git, a project can still be deleted.
         completed = None
     if completed is None or completed.returncode not in {0, 1}:
-        print(
-            "warning: cannot read Git's global configuration; "
-            "old safe.directory entries may remain",
-            file=sys.stderr,
-        )
+        warn("cannot read Git's global configuration; old safe.directory entries may remain")
         return set()
     return {entry for entry in completed.stdout.split("\0") if entry}
 

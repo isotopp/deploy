@@ -548,30 +548,10 @@ def ensure_include(text: str, include_line: str) -> str:
     return f"{text}{include_line}\n"
 
 
-def existing_ssldomain_hostnames(path: Path, fqdn: str) -> list[str]:
-    if not path.exists():
-        return []
-    text = path.read_text(encoding="utf-8")
-    for line in text.splitlines():
-        if not line.startswith("MDomain "):
-            continue
-        hostnames = line.removeprefix("MDomain ").split()
-        return [hostname for hostname in hostnames if hostname != fqdn]
-    return []
-
-def merge_hostnames(required: list[str], existing: list[str]) -> list[str]:
-    seen: set[str] = set()
-    merged: list[str] = []
-    for hostname in [*required, *existing]:
-        if hostname not in seen:
-            seen.add(hostname)
-            merged.append(hostname)
-    return merged
-
-
 @dataclass(frozen=True)
 class BootstrapResult:
     written: dict[str, Path]
+    ip_only: bool
     admin_email: str
     external_ip: str | None = None
     additional_ips: tuple[str, ...] = ()
@@ -626,12 +606,11 @@ def bootstrap_added_files(
     httpd_text = read_text(paths.httpd_conf)
     if status_addresses:
         httpd_text = replace_status_addresses(httpd_text, status_addresses, paths.httpd_conf)
-    reporter = fs.context.reporter
-    with reporter.step("ensure apache site directory") if reporter else _noop_context():
+    with fs.context.step("ensure apache site directory"):
         fs.mkdir(paths.apache_sites_dir)
-    with reporter.step("discover existing site hostnames") if reporter else _noop_context():
+    with fs.context.step("discover existing site hostnames"):
         existing_hostnames = site_hostnames_from_dir(paths.apache_sites_dir)
-    with reporter.step("write bootstrap added files") if reporter else _noop_context():
+    with fs.context.step("write bootstrap added files"):
         written = {
             "macros_conf": fs.replace_text(
                 paths.apache_macros_config, macros_conf_content(admin_email)
@@ -653,8 +632,7 @@ def bootstrap_ip_only(
     fs: FileSystem,
     status_addresses: list[str],
 ) -> dict[str, Path]:
-    reporter = fs.context.reporter
-    with reporter.step("update status ip restrictions") if reporter else _noop_context():
+    with fs.context.step("update status ip restrictions"):
         path = settings.paths.httpd_conf
         updated = replace_status_addresses(read_text(path), status_addresses, path)
         return {"httpd_conf": fs.replace_text(path, updated)}
@@ -681,18 +659,17 @@ def bootstrap_all(
     httpd_root = paths.httpd_conf.parent.parent
     new_backup = _new_backup(settings)
 
-    reporter = fs.context.reporter
     # The tree itself stays in place, and the backup of an earlier run too, until Apache has
     # accepted the new files.
-    with reporter.step("copy apache tree") if reporter else _noop_context():
+    with fs.context.step("copy apache tree"):
         runner.run(["rm", "-rf", str(new_backup)])
         runner.run(["cp", "-a", str(httpd_root), str(new_backup)])
 
-    with reporter.step("ensure apache site directory") if reporter else _noop_context():
+    with fs.context.step("ensure apache site directory"):
         fs.mkdir(paths.apache_sites_dir)
-    with reporter.step("discover existing site hostnames") if reporter else _noop_context():
+    with fs.context.step("discover existing site hostnames"):
         existing_hostnames = site_hostnames_from_dir(httpd_root / "conf.sites.d")
-    with reporter.step("write bootstrap all files") if reporter else _noop_context():
+    with fs.context.step("write bootstrap all files"):
         written: dict[str, Path] = {}
         written["httpd_conf"] = fs.replace_text(
             paths.httpd_conf,
@@ -731,7 +708,6 @@ def run_bootstrap(
     settings: DeploySettings,
     context: ExecutionContext,
     mode_all: bool,
-    mode_ip_only: bool,
     admin_email: str | None = None,
     look_up_ip: bool = False,
     additional_ips: list[str] | None = None,
@@ -742,8 +718,10 @@ def run_bootstrap(
     `check` asks Apache whether it accepts the written files, and raises an error if not.
 
     Without `admin_email`, the address of an earlier run is used. The server's external
-    address may see the status page with `mode_ip_only`, or with `look_up_ip` in other modes.
+    address may see the status page with `look_up_ip`, which without `mode_all` changes nothing
+    else.
     """
+    ip_only = look_up_ip and not mode_all
     settings_file = settings.paths.deploy_config
     stored = load_stored_settings(settings_file)
     if admin_email is None:
@@ -754,7 +732,7 @@ def run_bootstrap(
     fs = FileSystem(context)
     runner = CommandRunner(context)
     extra_ips = check_additional_addresses(additional_ips or [])
-    external_ip = fetch_external_ip() if mode_ip_only or look_up_ip else None
+    external_ip = fetch_external_ip() if look_up_ip else None
     status_addresses = [*([external_ip] if external_ip else []), *extra_ips]
 
     if mode_all:
@@ -766,7 +744,7 @@ def run_bootstrap(
             raise
         _keep_backup(settings, runner)
     else:
-        if mode_ip_only:
+        if ip_only:
             written = bootstrap_ip_only(settings, fs, status_addresses)
         else:
             written = bootstrap_added_files(settings, fs, email, status_addresses)
@@ -779,12 +757,12 @@ def run_bootstrap(
             httpd_conf = settings.paths.httpd_conf
             text = httpd_conf.read_text(encoding="utf-8", errors="replace")
             warnings += old_status_warnings(text, httpd_conf)
-    if mode_ip_only and not defines_status_page(settings.paths.apache_macros_config):
+    if ip_only and not defines_status_page(settings.paths.apache_macros_config):
         warnings.append(
             "the shared configuration is from an earlier version of deploy, so nobody can see "
             "the status page yet. Run `deploy bootstrap-apache` as well"
         )
-    if mode_ip_only and admin_email is not None:
+    if ip_only and admin_email is not None:
         warnings.append(
             "--ip does not change the address that Apache uses. "
             "Run `deploy bootstrap-apache` to apply it"
@@ -796,17 +774,10 @@ def run_bootstrap(
 
     return BootstrapResult(
         written=written,
+        ip_only=ip_only,
         admin_email=email,
         external_ip=external_ip,
         additional_ips=tuple(extra_ips),
         first_run=stored.get("admin_email") is None,
         warnings=tuple(warnings),
     )
-
-
-class _noop_context:
-    def __enter__(self):
-        return None
-
-    def __exit__(self, exc_type, exc, tb):
-        return False

@@ -1,11 +1,23 @@
 from __future__ import annotations
 
 import json
+import sys
+from contextlib import suppress
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from .credentials import hide_credentials
+
+
+def say(text: str, stream: TextIO | None = None, *, end: str = "\n") -> None:
+    """Print progress. A terminal that has gone must not stop a command halfway."""
+    with suppress(OSError):
+        print(text, file=stream, end=end)
+
+
+def warn(text: str) -> None:
+    say(f"warning: {text}", sys.stderr)
 
 
 def _normalize(value: Any) -> Any:
