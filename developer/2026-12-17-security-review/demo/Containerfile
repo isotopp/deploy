@@ -1,0 +1,6 @@
+# A server for the demo: the image of the tests, with a Go compiler. systemd is process 1.
+FROM localhost/deploy-linux-tests
+RUN dnf -y -q install golang diffutils && dnf clean all
+# deploy must not take the tests' own machine for this one.
+RUN rm /etc/deploy-linux-tests
+CMD ["/sbin/init"]
