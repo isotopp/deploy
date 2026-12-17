@@ -147,7 +147,7 @@ def old_server(old_deploy_cli, apache) -> None:
 
 def test_the_documented_upgrade_repairs_a_server_made_by_1_0_5(old_server, guide, apache) -> None:
     # Step 1 installs the package, which needs a network. The image holds the new version.
-    assert guide.succeed("deploy version") == "1.1.0\n"
+    assert guide.succeed("deploy version") == "2.0.0\n"
 
     # Step 2: hide private files.
     without_address = subprocess.run(
