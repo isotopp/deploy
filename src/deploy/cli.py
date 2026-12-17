@@ -17,7 +17,7 @@ from .apache import render_site_config
 from .apache_change import ApacheChange
 from .apache_state import write_apache_state
 from .clashes import check_changed_site
-from .command_common import CommonOptions
+from .command_common import CommonOptions, print_result, warning_lines
 from .command_handlers import (
     adopt_project,
     bootstrap_apache,
@@ -730,32 +730,18 @@ def _import_planned_project(
         with options.execution.step("restart httpd"):
             warnings.extend(change.restart())
     site_config = render_site_config(plan.project, fragment_content=fragment_content)
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "import",
-                    "mode": options.execution.mode.value,
-                    "project": plan.project,
-                    "written": written,
-                    "fragment_file": fragment_file,
-                    "apache_site": site_config,
-                    "warnings": warnings,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-    print(f"mode: {options.execution.mode.value}")
-    for label, path in written.items():
-        print(f"{label}: {path}")
-    if fragment_file is not None:
-        print(f"fragment_file: {fragment_file}")
-    for warning in warnings:
-        print(f"warning: {warning}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
+    return print_result(
+        options,
+        "import",
+        {
+            "project": plan.project,
+            "written": written,
+            "fragment_file": fragment_file,
+            "apache_site": site_config,
+            "warnings": warnings,
+        },
+        [*written.items(), ("fragment_file", fragment_file), *warning_lines(warnings)],
+    )
 
 
 def deploy_version() -> str:

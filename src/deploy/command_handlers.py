@@ -25,6 +25,8 @@ from .command_common import (
     default_home,
     prepare_project_for_adopt,
     prepare_project_for_create,
+    print_result,
+    warning_lines,
 )
 from .credentials import hide_credentials
 from .errors import (
@@ -38,7 +40,7 @@ from .fs import FileSystem, read_text
 from .gitops import build_update_plan, local_git_source
 from .models import CustomProject, DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
 from .notices import warn
-from .output import dump_json, escape_controls
+from .output import escape_controls
 from .project_store import ProjectStore
 from .runner import CommandResult, CommandRunner
 from .runtime import RunMode, shell_join
@@ -300,36 +302,24 @@ def _create_checked_project(
         with options.execution.step("restart httpd"):
             warnings.extend(change.restart())
     site_config = render_site_config(project, fragment_content=store.load_fragment(project.name))
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "apply",
-                    "mode": options.execution.mode.value,
-                    "project": project,
-                    "written": written,
-                    "fragment_file": fragment_file,
-                    "systemd_unit_file": systemd_unit_file,
-                    "apache_site": site_config,
-                    "warnings": warnings,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    for label, path in written.items():
-        print(f"{label}: {path}")
-    if fragment_file is not None:
-        print(f"fragment_file: {fragment_file}")
-    if systemd_unit_file is not None:
-        print(f"systemd_unit_file: {systemd_unit_file}")
-    for warning in warnings:
-        print(f"warning: {warning}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
+    return print_result(
+        options,
+        "apply",
+        {
+            "project": project,
+            "written": written,
+            "fragment_file": fragment_file,
+            "systemd_unit_file": systemd_unit_file,
+            "apache_site": site_config,
+            "warnings": warnings,
+        },
+        [
+            *written.items(),
+            ("fragment_file", fragment_file),
+            ("systemd_unit_file", systemd_unit_file),
+            *warning_lines(warnings),
+        ],
+    )
 
 
 def adopt_project(project: DeployProject, options: CommonOptions) -> int:
@@ -354,30 +344,17 @@ def adopt_project(project: DeployProject, options: CommonOptions) -> int:
         with options.execution.step("restart httpd"):
             warnings.extend(change.restart())
     site_config = render_site_config(project, fragment_content=store.load_fragment(project.name))
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "adopt",
-                    "mode": options.execution.mode.value,
-                    "project": project,
-                    "written": written,
-                    "apache_site": site_config,
-                    "warnings": warnings,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    for label, path in written.items():
-        print(f"{label}: {path}")
-    for warning in warnings:
-        print(f"warning: {warning}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
+    return print_result(
+        options,
+        "adopt",
+        {
+            "project": project,
+            "written": written,
+            "apache_site": site_config,
+            "warnings": warnings,
+        },
+        [*written.items(), *warning_lines(warnings)],
+    )
 
 
 def restart_project(name: str, options: CommonOptions, *, confine: bool = False) -> int:
@@ -412,29 +389,12 @@ def restart_project(name: str, options: CommonOptions, *, confine: bool = False)
                     runner.run(["systemctl", "restart", go_site_service_unit_name(project)])
         with options.execution.step("restart httpd"):
             warnings.extend(change.restart())
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "restart",
-                    "mode": options.execution.mode.value,
-                    "project": project,
-                    "written": written,
-                    "warnings": warnings,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    for label, path in written.items():
-        print(f"{label}: {path}")
-    for warning in warnings:
-        print(f"warning: {warning}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
+    return print_result(
+        options,
+        "restart",
+        {"project": project, "written": written, "warnings": warnings},
+        [*written.items(), *warning_lines(warnings)],
+    )
 
 
 def _stored_fragment(project: DeployProject, store: ProjectStore) -> Path | None:
@@ -470,29 +430,12 @@ def start_project(name: str, options: CommonOptions) -> int:
                 runner.run(["systemctl", "start", go_site_service_unit_name(project)])
         with options.execution.step("start httpd"):
             warnings.extend(change.start())
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "start",
-                    "mode": options.execution.mode.value,
-                    "project": project,
-                    "written": written,
-                    "warnings": warnings,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    for label, path in written.items():
-        print(f"{label}: {path}")
-    for warning in warnings:
-        print(f"warning: {warning}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
+    return print_result(
+        options,
+        "start",
+        {"project": project, "written": written, "warnings": warnings},
+        [*written.items(), *warning_lines(warnings)],
+    )
 
 
 def stop_project(name: str, options: CommonOptions) -> int:
@@ -508,24 +451,7 @@ def stop_project(name: str, options: CommonOptions) -> int:
         with options.execution.step("stop go service"):
             runner = CommandRunner(options.execution)
             runner.run(["systemctl", "stop", go_site_service_unit_name(project)])
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "stop",
-                    "mode": options.execution.mode.value,
-                    "project": project,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    print(f"project: {project.name}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
+    return print_result(options, "stop", {"project": project}, [("project", project.name)])
 
 
 @dataclass(frozen=True)
@@ -540,46 +466,34 @@ class DeleteReport:
     tls_file: Path | None = None
 
 
-def _print_delete_report(report: DeleteReport, options: CommonOptions, *, force: bool) -> None:
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "delete",
-                    "mode": options.execution.mode.value,
-                    "force": force,
-                    "project": report.project,
-                    "deleted": {
-                        "project_file": report.project_file,
-                        "fragment_file": report.fragment_file,
-                        "apache_site_file": report.apache_site_file,
-                        "systemd_unit_file": report.systemd_unit_file,
-                        "backup_archive": report.backup_archive,
-                    },
-                    "written": {"apache_tls_file": report.tls_file},
-                    "warnings": report.warnings,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return
-
-    print(f"mode: {options.execution.mode.value}")
-    print(f"force: {force}")
-    for label, path in (
-        ("deleted project_file", report.project_file),
-        ("deleted fragment_file", report.fragment_file),
-        ("deleted apache_site_file", report.apache_site_file),
-        ("deleted systemd_unit_file", report.systemd_unit_file),
-        ("backup_archive", report.backup_archive),
-        ("written apache_tls_file", report.tls_file),
-    ):
-        if path is not None:
-            print(f"{label}: {path}")
-    for warning in report.warnings:
-        print(f"warning: {warning}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
+def _print_delete_report(report: DeleteReport, options: CommonOptions, *, force: bool) -> int:
+    return print_result(
+        options,
+        "delete",
+        {
+            "force": force,
+            "project": report.project,
+            "deleted": {
+                "project_file": report.project_file,
+                "fragment_file": report.fragment_file,
+                "apache_site_file": report.apache_site_file,
+                "systemd_unit_file": report.systemd_unit_file,
+                "backup_archive": report.backup_archive,
+            },
+            "written": {"apache_tls_file": report.tls_file},
+            "warnings": report.warnings,
+        },
+        [
+            ("force", force),
+            ("deleted project_file", report.project_file),
+            ("deleted fragment_file", report.fragment_file),
+            ("deleted apache_site_file", report.apache_site_file),
+            ("deleted systemd_unit_file", report.systemd_unit_file),
+            ("backup_archive", report.backup_archive),
+            ("written apache_tls_file", report.tls_file),
+            *warning_lines(report.warnings),
+        ],
+    )
 
 
 def _delete_invalid_project(
@@ -631,7 +545,7 @@ def _delete_invalid_project(
             warnings.extend(change.check())
         with options.execution.step("restart httpd"):
             warnings.extend(change.restart(wait=False))
-    _print_delete_report(
+    return _print_delete_report(
         DeleteReport(
             warnings=warnings,
             project_file=project_file,
@@ -642,7 +556,6 @@ def _delete_invalid_project(
         options,
         force=force,
     )
-    return 0
 
 
 def _invalid_project_hostname(name: str, store: ProjectStore) -> str | None:
@@ -754,10 +667,9 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
     except ProjectNotFoundError:
         if not force:
             raise
-        _print_delete_report(
+        return _print_delete_report(
             DeleteReport(warnings=[f"project already absent: {name}"]), options, force=force
         )
-        return 0
     except ProjectValidationError as exc:
         return _delete_invalid_project(name, exc, store, options, force=force)
     unit = inspect_service_unit(project, options) if isinstance(project, GoSiteProject) else None
@@ -889,7 +801,7 @@ def _delete_planned_project(
     with options.execution.step("delete project metadata"):
         deleted_project_file = store.delete(name)
         deleted_fragment_file = store.delete_fragment(name)
-    _print_delete_report(
+    return _print_delete_report(
         DeleteReport(
             warnings=warnings,
             project=project,
@@ -903,7 +815,6 @@ def _delete_planned_project(
         options,
         force=force,
     )
-    return 0
 
 
 def _warn_about_short_source_path(
@@ -976,34 +887,23 @@ def update_project(name: str, options: CommonOptions) -> int:
                 commands.append(plan.restart_command)
         with options.execution.step("normalize static site permissions"):
             normalize_static_site_permissions(project, options)
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "update",
-                    "mode": options.execution.mode.value,
-                    "project": project,
-                    "supported": plan.supported,
-                    "working_tree": plan.working_tree,
-                    "commands": commands,
-                    "reason": plan.reason,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    print(f"supported: {plan.supported}")
-    if plan.reason is not None:
-        print(f"reason: {plan.reason}")
-    if plan.working_tree is not None:
-        print(f"working_tree: {plan.working_tree}")
-    for command in commands:
-        print("command:", escape_controls(" ".join(command)))
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
+    return print_result(
+        options,
+        "update",
+        {
+            "project": project,
+            "supported": plan.supported,
+            "working_tree": plan.working_tree,
+            "commands": commands,
+            "reason": plan.reason,
+        },
+        [
+            ("supported", plan.supported),
+            ("reason", plan.reason),
+            ("working_tree", plan.working_tree),
+            *(("command", escape_controls(" ".join(command))) for command in commands),
+        ],
+    )
 
 
 def _warn_about_unreadable_logs(paths: list[Path], options: CommonOptions) -> None:
@@ -1034,38 +934,21 @@ def logs_project(name: str, options: CommonOptions) -> int:
     runner = CommandRunner(options.execution)
     with options.execution.step("open logs"):
         commands = [["tail", "-F", str(error_log), str(access_log)]]
+        service_unit: str | None = None
         if isinstance(project, GoSiteProject):
-            unit_name = go_site_service_unit_name(project)
-            commands.append(["journalctl", "--no-pager", "-u", unit_name, "-f"])
+            service_unit = go_site_service_unit_name(project)
+            commands.append(["journalctl", "--no-pager", "-u", service_unit, "-f"])
         runner.follow(commands)
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "logs",
-                    "mode": options.execution.mode.value,
-                    "project": project,
-                    "files": {
-                        "error_log": error_log,
-                        "access_log": access_log,
-                    },
-                    "service_unit": (
-                        go_site_service_unit_name(project)
-                        if isinstance(project, GoSiteProject)
-                        else None
-                    ),
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    print(f"error_log: {error_log}")
-    print(f"access_log: {access_log}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
+    return print_result(
+        options,
+        "logs",
+        {
+            "project": project,
+            "files": {"error_log": error_log, "access_log": access_log},
+            "service_unit": service_unit,
+        },
+        [("error_log", error_log), ("access_log", access_log)],
+    )
 
 
 CERTIFICATE_TERMS = """\
@@ -1102,35 +985,24 @@ def bootstrap_apache(
         print(CERTIFICATE_TERMS, file=sys.stderr)
     for warning in result.warnings:
         print(f"warning: {warning}", file=sys.stderr)
-    if options.json_output:
-        print(
-            dump_json(
-                {
-                    "phase": "bootstrap_apache",
-                    "mode": options.execution.mode.value,
-                    "all": mode_all,
-                    "ip_only": mode_ip_only,
-                    "additional_ips": result.additional_ips,
-                    "written": result.written,
-                    "external_ip": result.external_ip,
-                    "admin_email": result.admin_email,
-                    "warnings": result.warnings,
-                    "command_log": options.execution.command_log_path(),
-                }
-            )
-        )
-        return 0
-
-    print(f"mode: {options.execution.mode.value}")
-    print(f"bootstrap_all: {mode_all}")
-    print(f"bootstrap_ip_only: {mode_ip_only}")
-    print(f"admin_email: {result.admin_email}")
-    if result.additional_ips:
-        print(f"additional_ips: {', '.join(result.additional_ips)}")
-    if result.external_ip is not None:
-        print(f"external_ip: {result.external_ip}")
-    for label, path in result.written.items():
-        print(f"{label}: {path}")
-    if options.execution.command_log_path() is not None:
-        print(f"command_log: {options.execution.command_log_path()}")
-    return 0
+    return print_result(
+        options,
+        "bootstrap_apache",
+        {
+            "all": mode_all,
+            "ip_only": mode_ip_only,
+            "additional_ips": result.additional_ips,
+            "written": result.written,
+            "external_ip": result.external_ip,
+            "admin_email": result.admin_email,
+            "warnings": result.warnings,
+        },
+        [
+            ("bootstrap_all", mode_all),
+            ("bootstrap_ip_only", mode_ip_only),
+            ("admin_email", result.admin_email),
+            ("additional_ips", ", ".join(result.additional_ips) or None),
+            ("external_ip", result.external_ip),
+            *result.written.items(),
+        ],
+    )
