@@ -12,6 +12,8 @@ from typing import Any
 
 from .output import say
 
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
 
 class Interruption(KeyboardInterrupt):
     """Raised for a signal, so that a command can clean up first."""
@@ -40,7 +42,7 @@ class SignalGuard:
     def install(self) -> None:
         if threading.current_thread() is not threading.main_thread():
             return  # Python allows handlers only there.
-        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        for number in SIGNALS:
             # Somebody who runs deploy with nohup wants it to ignore SIGHUP.
             if signal.getsignal(number) not in (signal.SIG_IGN, None):
                 self._handlers[number] = signal.signal(number, self._handle)
@@ -71,13 +73,25 @@ class SignalGuard:
 
 
 @contextmanager
-def ignore_ctrl_c() -> Generator[None]:
+def explaining_signals() -> Generator[None]:
+    """Let SIGTERM and a lost connection end a command like Ctrl-C: with cleanup and a message."""
+    signals = SignalGuard()
+    signals.install()
+    try:
+        yield
+    finally:
+        signals.uninstall()
+
+
+@contextmanager
+def ignore_signals() -> Generator[None]:
     """Let a short cleanup finish."""
     if threading.current_thread() is not threading.main_thread():
         yield  # Python allows handlers only there.
         return
-    previous_handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    previous = {number: signal.signal(number, signal.SIG_IGN) for number in SIGNALS}
     try:
         yield
     finally:
-        signal.signal(signal.SIGINT, previous_handler)
+        for number, handler in previous.items():
+            signal.signal(number, handler)

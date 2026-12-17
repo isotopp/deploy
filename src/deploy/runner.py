@@ -16,7 +16,7 @@ from .credentials import HIDDEN, hide_credentials
 from .errors import CommandExecutionError, MissingProgramError, OutputLimitError
 from .output import escape_controls, say
 from .runtime import ExecutionContext, RunMode, shell_join
-from .signals import ignore_ctrl_c
+from .signals import ignore_signals
 
 FOLLOW_POLL_SECONDS = 0.1
 FOLLOW_STOP_SECONDS = 2.0
@@ -345,7 +345,7 @@ def _run_limited(
 
 def _stop_processes(processes: Sequence[subprocess.Popen[bytes]]) -> None:
     # A second Ctrl-C must not interrupt the cleanup and leave a process behind.
-    with ignore_ctrl_c():
+    with ignore_signals():
         for process in processes:
             process.terminate()
         deadline = time.monotonic() + FOLLOW_STOP_SECONDS

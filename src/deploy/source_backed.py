@@ -301,7 +301,7 @@ class AccountRemoval:
 def account_paths(project: SourceBackedProject) -> tuple[Path, ...]:
     """Return everything that a backup of this account must contain, as found on this machine."""
     home = source_backed_home(project)
-    account = _find_account(project.username)
+    account = find_account(project.username)
     if account is None:
         return (home,)
     # With --home, the account has another home.
@@ -344,7 +344,7 @@ def plan_account_removal(
         ]
     home = source_backed_home(project)
     live = options.execution.mode is RunMode.LIVE
-    account = _find_account(username) if live else None
+    account = find_account(username) if live else None
     # A preview may run on another machine, so it shows only what the record says.
     paths = account_paths(project) if live else (home,)
     if account is not None:
@@ -407,7 +407,7 @@ def remove_saved_account(removal: AccountRemoval, options: CommonOptions) -> lis
     result = CommandRunner(options.execution).run(command, check=False)
     if options.execution.mode is not RunMode.LIVE:
         return []
-    if _find_account(removal.username) is not None:
+    if find_account(removal.username) is not None:
         raise CommandExecutionError(
             f"command failed with exit code {result.returncode}: {shell_join(command)}. The backup "
             f"is complete: {removal.archive}"
@@ -429,7 +429,7 @@ def remove_saved_account(removal: AccountRemoval, options: CommonOptions) -> lis
     ]
 
 
-def _find_account(username: str) -> pwd.struct_passwd | None:
+def find_account(username: str) -> pwd.struct_passwd | None:
     try:
         return pwd.getpwnam(username)
     except KeyError:

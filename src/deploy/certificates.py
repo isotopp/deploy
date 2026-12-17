@@ -41,21 +41,25 @@ CONNECT_SECONDS = 2
 MAX_FILE_SIZE = 1_000_000
 MAX_REASON_LENGTH = 300
 MAX_NAMES_SHOWN = 5
+MAX_CERTIFICATE_FILES = 10
 
 # The values of mod_md in md.json.
 INCOMPLETE, COMPLETE = 1, 2
 RENEW_MANUAL = 0
 
-PEM = re.compile(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.DOTALL)
+PEM_BEGIN, PEM_END = "-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----"
 CERTIFICATE_FILE = re.compile(r"pubcert(\.[\w-]+)?\.pem")
 FALLBACK_FILE = re.compile(r"fallback-(pub)?cert(\.[\w-]+)?\.pem")
 FAILED_NAME = re.compile(r"domain authorization for (\S+) failed")
+# How the lines of mod_md's own work begin. Visitors can put any text into other lines, and the
+# lines about them name the client here.
+OWN_LINE = re.compile(r"\[[^\]]*\] \[md:error\] \[pid [^\]]*\] (?!\[client )")
 # mod_md writes the whole answer of the authority into Apache's error log. Apache doubles the
-# backslashes in it.
+# backslashes in it. Each text can match in only one way, or a search could take forever.
 REFUSED_NAME = re.compile(
     r"challenge 'invalid' for (?P<name>\S+) at .*?"
     r'"error":\{"type":"urn:ietf:params:acme:error:(?P<kind>\w+)",'
-    r'"detail":"(?P<detail>(?:[^"\\]|\\+.)*)"'
+    r'"detail":"(?P<detail>(?:[^"\\]|\\+[^\\])*)"'
 )
 
 
@@ -203,8 +207,10 @@ class CertificateWatch:
         kind = str(last.get("problem") or "").rpartition(":")[2]
         reasons: list[str] = []
         names: list[str] = []
-        for found in REFUSED_NAME.finditer(self.new_errors()):
-            if found["name"] not in names:
+        wanted = self._configured_names()
+        own_lines = [line for line in self.new_errors().split("\n") if OWN_LINE.match(line)]
+        for found in (match for line in own_lines for match in REFUSED_NAME.finditer(line)):
+            if found["name"] in wanted and found["name"] not in names:
                 names.append(found["name"])
                 kind = found["kind"]
                 said = re.sub(r'\\+(["\\])', r"\1", found["detail"])
@@ -215,7 +221,7 @@ class CertificateWatch:
             for entry in entries if isinstance(entries, list) else []:
                 text = str(entry.get("detail")) if isinstance(entry, dict) else ""
                 found_name = FAILED_NAME.search(text)
-                if found_name is not None and found_name[1] not in names:
+                if found_name and found_name[1] in wanted and found_name[1] not in names:
                     names.append(found_name[1])
                     reasons.append(text.rpartition(": ")[2])
         if not reasons:
@@ -259,10 +265,11 @@ class CertificateWatch:
                 files = [name for name in os.listdir(directory) if pattern.fullmatch(name)]
             finally:
                 os.close(directory)
-            for name in files:
-                first = PEM.search(self._read(part, name).decode("ascii"))
-                if first is not None:
-                    found.add(ssl.PEM_cert_to_DER_cert(first[0]))
+            for name in sorted(files)[:MAX_CERTIFICATE_FILES]:
+                _, begin, rest = self._read(part, name).decode("ascii").partition(PEM_BEGIN)
+                body, end, _ = rest.partition(PEM_END)
+                if end:
+                    found.add(ssl.PEM_cert_to_DER_cert(begin + body + end))
         except (OSError, ValueError):
             return set()
         return found
