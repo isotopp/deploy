@@ -21,7 +21,7 @@ from .certificates import WAIT_SECONDS, CertificateWatch, Status
 from .command_common import CommonOptions
 from .error_output import RESTORED
 from .errors import ApacheConfigError, ApacheStartError, CommandExecutionError
-from .notices import DOWN, START_FIRST, UNKNOWN, UP, Incident, NoticeBoard, clean_error
+from .notices import START_FIRST, ApacheState, Incident, NoticeBoard, clean_error
 from .output import escape_controls, printable, say
 from .runner import CommandResult, CommandRunner, OutputLimit
 from .runtime import RunMode, shell_join
@@ -70,13 +70,15 @@ class ApacheService:
             output = result.stdout or ""
         return None if result.returncode == 0 else _Failure(clean_error(output))
 
-    def is_running(self) -> str:
+    def state(self) -> ApacheState:
         try:
             result = self._run(["systemctl", "is-active", "--quiet", SERVICE], QUESTION_LIMIT)
         except CommandExecutionError:
-            return UNKNOWN
+            return ApacheState.UNKNOWN
         # 3: not running, 4: there is no such service.
-        return {0: UP, 3: DOWN, 4: DOWN}.get(result.returncode, UNKNOWN)
+        if result.returncode == 0:
+            return ApacheState.UP
+        return ApacheState.DOWN if result.returncode in {3, 4} else ApacheState.UNKNOWN
 
     def restart(self) -> _Failure | None:
         """Restart Apache, and say why if it does not run afterwards.
@@ -329,7 +331,7 @@ class ApacheChange:
                 return
             incident = self.board.raise_incident(
                 self._incident(
-                    sites=self.service.is_running(),
+                    apache=self.service.state(),
                     situation=f"'deploy {self.command}' failed and could not be undone completely.",
                     remarks=tuple(problems),
                     next_step=(
@@ -344,13 +346,13 @@ class ApacheChange:
         return str((self.options.project_dir / self.site).absolute()) if self.site else ""
 
     def _incident(
-        self, *, sites: str, situation: str, next_step: str, apache_error: str = "",
+        self, *, apache: ApacheState, situation: str, next_step: str, apache_error: str = "",
         remarks: tuple[str, ...] = (), broken_before: bool = False, about_apache: bool = False,
     ) -> Incident:  # fmt: skip
         return Incident(
             command=self.command,
             site=self.site,
-            sites=sites,
+            apache=apache,
             situation=situation,
             next_step=next_step,
             apache_error=apache_error,
@@ -381,7 +383,7 @@ class ApacheChange:
             before = self.service.check()
         except CommandExecutionError as exc:
             before = _Failure(clean_error(str(exc)))
-        sites = self.service.is_running()
+        apache = self.service.state()
         again = f"'deploy {self.command}'"
         if before is None:
             situation = (
@@ -389,14 +391,14 @@ class ApacheChange:
                 "deploy did not stop or restart Apache."
             )
             next_step = f"{self._correct_it()} Then run {again} again."
-            if sites == DOWN:
+            if apache == ApacheState.DOWN:
                 next_step = START_FIRST + next_step
         else:
             situation = (
                 f"{again} was undone. Apache refuses the configuration, but this is not from "
                 "this command: the problem was there before."
             )
-            if sites == UP:
+            if apache == ApacheState.UP:
                 situation += (
                     " Apache still runs with what it loaded earlier. All sites go down when "
                     "Apache or the server restarts."
@@ -411,7 +413,7 @@ class ApacheChange:
                     "does not restart Apache."
                 )
         incident = self._incident(
-            sites=sites,
+            apache=apache,
             situation=situation,
             next_step=next_step,
             apache_error=(before or failure).error,
@@ -466,7 +468,7 @@ class ApacheChange:
 
     def start(self) -> list[str]:
         """Start Apache if it does not run. Return warnings."""
-        loads = self.service.is_running() != UP if self.live else True
+        loads = self.service.state() != ApacheState.UP if self.live else True
         watch = CertificateWatch(self.options.apache_tls_config, str)
         with self.signals.hold():
             failure = self.service.start() or self.service.status()
@@ -514,7 +516,7 @@ class ApacheChange:
             self.certificate_is_missing = False
             say("The certificate is ready, and Apache uses it.", sys.stderr)
             return []
-        if self.service.is_running() == DOWN:
+        if self.service.state() == ApacheState.DOWN:
             raise self._stopped_at_the_reload(problems[0])
         say("The certificate is not ready. See the warning.", sys.stderr)
         return [f"{problem} {self._look_later()}" for problem in problems]
@@ -525,7 +527,7 @@ class ApacheChange:
             "all sites on this server are down: Apache stopped while deploy waited for the "
             "certificate",
             self._incident(
-                sites=DOWN,
+                apache=ApacheState.DOWN,
                 situation=(
                     f"'deploy {self.command}' was complete, and Apache ran with it. Then Apache "
                     "stopped. Nothing was undone."
@@ -548,7 +550,7 @@ class ApacheChange:
         if before is None:
             self.board.apache_started()
             incident = self._incident(
-                sites=UP,
+                apache=ApacheState.UP,
                 situation=(
                     f"{again} was undone, because Apache did not start with the new "
                     "configuration. Its check had not found the mistake. Apache runs again with "
@@ -561,9 +563,9 @@ class ApacheChange:
             message = f"'deploy {self.command}' was undone: Apache did not start with it"
         else:
             # Without systemctl, for example, nobody knows.
-            sites = self.service.is_running()
+            apache = self.service.state()
             incident = self._incident(
-                sites=sites,
+                apache=apache,
                 situation=(
                     f"Apache did not start after {again}. deploy has undone it, but could not "
                     "start Apache with the previous files either."
@@ -580,7 +582,7 @@ class ApacheChange:
             )
             message = (
                 "all sites on this server are down: Apache does not start"
-                if sites == DOWN
+                if apache == ApacheState.DOWN
                 else "deploy could not restart Apache"
             )
             if self.force:
@@ -608,7 +610,7 @@ class ApacheChange:
         self.leave_apache_alone = self.settled = True
         running = (
             f"Apache still runs with the old one and knows {self.site}, until you restart it"
-            if incident.sites == UP
+            if incident.apache == ApacheState.UP
             else "Apache does not run"
         )
         return [

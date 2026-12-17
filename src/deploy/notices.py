@@ -16,6 +16,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from email.message import EmailMessage
+from enum import StrEnum
 from pathlib import Path
 from socket import getfqdn
 
@@ -39,7 +40,13 @@ HARMLESS = ("AH00558", "Server configured, listening on")
 HEADLINE = "ACTION NEEDED"
 # In front of another step, if Apache is down but its files are in order.
 START_FIRST = "run 'systemctl start httpd.service' to bring the sites online. Then "
-UP, DOWN, UNKNOWN = "up", "down", "unknown"
+
+
+class ApacheState(StrEnum):
+    UP = "up"
+    DOWN = "down"
+    # systemctl did not answer.
+    UNKNOWN = "unknown"
 
 
 class NoticeError(Exception):
@@ -53,8 +60,7 @@ class Incident:
     command: str
     # None if the command was about the shared configuration.
     site: str | None
-    # Whether Apache runs now: UP, DOWN or UNKNOWN.
-    sites: str
+    apache: ApacheState
     situation: str
     next_step: str
     apache_error: str = ""
@@ -86,18 +92,18 @@ class Incident:
         return f"a deploy command for site {self.site} has restarted Apache successfully"
 
     def headline(self) -> str:
-        if self.sites == DOWN:
+        if self.apache == ApacheState.DOWN:
             return f"{HEADLINE}: ALL SITES ON THIS SERVER ARE DOWN."
         subject = "the shared Apache configuration" if self.site is None else f"site {self.site}"
         state = {
-            UP: "The other sites are online." if self.site else "The sites are online.",
-            UNKNOWN: "deploy does not know whether the other sites are online.",
-        }[self.sites]
+            ApacheState.UP: "The other sites are online." if self.site else "The sites are online.",
+            ApacheState.UNKNOWN: "deploy does not know whether the other sites are online.",
+        }[self.apache]
         return f"{HEADLINE} for {subject}. {state}"
 
     def text(self) -> str:
         lines = [self.headline()]
-        if self.sites == DOWN and self.site is not None:
+        if self.apache == ApacheState.DOWN and self.site is not None:
             lines.append(f"This happened with site {self.site}.")
         lines += [self.situation, *self.remarks]
         if self.apache_error:
@@ -112,7 +118,7 @@ class Incident:
 
     def public_text(self) -> str:
         lines = [self.headline()]
-        if self.sites == DOWN and self.site is not None:
+        if self.apache == ApacheState.DOWN and self.site is not None:
             lines.append(f"This happened with site {self.site}.")
         lines.append(f"Next step: {self.next_step}")
         return "\n".join(lines)
@@ -121,7 +127,7 @@ class Incident:
         """What a script gets in its JSON document."""
         return {
             "site": self.site,
-            "apache_running": {UP: True, DOWN: False}.get(self.sites),
+            "apache_running": {ApacheState.UP: True, ApacheState.DOWN: False}.get(self.apache),
             "broken_before": self.broken_before,
             "apache_error": self.apache_error,
             "next_step": self.next_step,
@@ -190,7 +196,7 @@ class NoticeBoard:
         incident = replace(incident, since=f"{datetime.now(UTC):%Y-%m-%d %H:%M} UTC")
         previous = self._load()
         known = any(
-            (old.slot, old.sites) == (incident.slot, incident.sites) for old in previous
+            (old.slot, old.apache) == (incident.slot, incident.apache) for old in previous
         )
         self._keep(_with(previous, incident))
         _send(["logger", "--tag", "deploy", "--priority", "user.err"], incident.text().encode(),
@@ -215,7 +221,9 @@ class NoticeBoard:
         if apache_runs:
             left = [
                 replace(
-                    incident, sites=UP, next_step=incident.next_step.removeprefix(START_FIRST)
+                    incident,
+                    apache=ApacheState.UP,
+                    next_step=incident.next_step.removeprefix(START_FIRST),
                 )
                 for incident in left
             ]
@@ -291,7 +299,7 @@ class NoticeBoard:
         return Incident(
             command=command,
             site=printable(site) if isinstance(site, str) else None,
-            sites=UNKNOWN,
+            apache=ApacheState.UNKNOWN,
             situation=(
                 f"'deploy {command}' was killed while it changed Apache's configuration. Some "
                 "files may be new and others old, and Apache may be down."
@@ -309,11 +317,11 @@ class NoticeBoard:
 def _with(incidents: list[Incident], new: Incident) -> list[Incident]:
     """Add an incident. The most urgent ones come first, then the older ones."""
     others = [incident for incident in incidents if incident.slot != new.slot]
-    return sorted([*others, new], key=lambda incident: incident.sites != DOWN)
+    return sorted([*others, new], key=lambda incident: incident.apache != ApacheState.DOWN)
 
 
 def _incident(record: dict[str, object]) -> Incident:
-    site, remarks = record.get("site"), record.get("remarks")
+    site, remarks, apache = record.get("site"), record.get("remarks"), record.get("apache")
     words = {
         key: str(record.get(key, ""))
         for key in ("command", "situation", "next_step", "apache_error", "record", "since")
@@ -321,8 +329,7 @@ def _incident(record: dict[str, object]) -> Incident:
     return Incident(
         **words,
         site=site if isinstance(site, str) else None,
-        sites=DOWN if record.get("sites") == DOWN else UP if record.get("sites") == UP
-        else UNKNOWN,
+        apache=ApacheState(apache) if apache in list(ApacheState) else ApacheState.UNKNOWN,
         remarks=tuple(map(str, remarks)) if isinstance(remarks, list) else (),
         broken_before=record.get("broken_before") is True,
         about_apache=record.get("about_apache") is True,
@@ -374,7 +381,7 @@ def _send_mail(incident: Incident) -> None:
     if program is None:
         return
     host = printable(getfqdn())
-    subject = "all sites are down" if incident.sites == DOWN else (
+    subject = "all sites are down" if incident.apache == ApacheState.DOWN else (
         f"site {incident.site}" if incident.site else "Apache configuration"
     )  # fmt: skip
     message = EmailMessage()
