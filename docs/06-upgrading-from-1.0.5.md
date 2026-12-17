@@ -481,6 +481,11 @@ for a private key, `chmod 700` for the home of a person.
   keep theirs. `deploy` no longer touches services of the system or of other sites, and
   `delete` leaves services alone that it did not write. See
   [Services Of Go Sites](03-site-lifecycle.md#services-of-go-sites).
+- **Names in use are refused.** `create` no longer replaces a project of the same name, and
+  `create`, `adopt` and `import` refuse a host name or port of another site. This includes
+  Apache files that you wrote by hand. If two of your sites share a host name already, they
+  keep working as before, and `deploy restart` prints a warning. See
+  [Names And Ports In Use](03-site-lifecycle.md#names-and-ports-in-use).
 - **`import`** wants an existing normal account and checkout, and shows you the fragment of
   a `custom` project before it installs it. See [Import](03-site-lifecycle.md#import).
 
@@ -510,6 +515,10 @@ for a private key, `chmod 700` for the home of a person.
   both first. `import` also ignores `managed_user` and `managed_checkout` in the file.
 - **`import` needs the full path** of a Git tree on this server. Correct `source` in files
   that you exported with 1.0.5.
+- **`create` and `adopt` of a project that exists** fail with exit status 1. A script that
+  runs them again to change a site must use `import`. Importing the same file again works
+  and prints no new warnings.
+- **`import` with a new host name** removes the old Apache file.
 - **`adopt`** fails for accounts outside the range `UID_MIN` to `UID_MAX` in
   `/etc/login.defs`. `--dry-run` and `--configtest` refuse only `root` and `apache`.
 - **`bootstrap-apache`** still does not check the configuration or restart Apache. A script

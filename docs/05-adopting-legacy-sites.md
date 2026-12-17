@@ -51,6 +51,26 @@ There is no reason to adopt `redirect`, `proxy`, or `custom`, because they do no
 - run `go build`
 - delete anything
 
+## Move The Old Apache File Away First
+
+A legacy site often has an Apache file in `/etc/httpd/conf.sites.d` that somebody wrote by
+hand. `adopt` refuses to replace it, also in a preview. Move it away right before you adopt
+the site:
+
+```sh
+mv /etc/httpd/conf.sites.d/extras.snackbag.net.conf /root/
+```
+
+Apache keeps serving the site until it is restarted or reloaded, so do not wait long. If you
+change your mind, move the file back. If the file also has other sites, keep it and remove
+only the part for this one. Compare the old file with the new one, because settings that you
+made by hand are not carried over. If the site needs them, use a `custom` project instead.
+
+`adopt` also refuses a project name, host name or port
+[that another site uses](03-site-lifecycle.md#names-and-ports-in-use).
+Two adopted sites may share an account, and even a checkout. Then `update` of one of them
+changes the files of both.
+
 ## Example: Adopt A WSGI Site
 
 ```sh

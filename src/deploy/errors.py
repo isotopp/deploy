@@ -40,6 +40,10 @@ class AdoptPreflightError(DeployError):
     """Raised when an adopt operation cannot safely attach to existing state."""
 
 
+class SiteClashError(DeployError):
+    """Raised when a site would take a name, port or account from another one."""
+
+
 class ServiceUnitError(DeployError):
     """Raised when a systemd unit does not belong to the site that names it."""
 

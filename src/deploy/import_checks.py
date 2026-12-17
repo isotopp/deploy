@@ -11,7 +11,7 @@ from .errors import ImportPreflightError
 from .models import CustomProject, DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
 from .runtime import RunMode
 from .service_units import UnitOwner, check_existing_unit, missing_unit_warning
-from .source_backed import ensure_adoptable_source_backed_target
+from .source_backed import ensure_adoptable_source_backed_target, managed_user_gecos
 from .systemd import go_site_service_unit_name
 from .validation import check_new_source
 
@@ -52,6 +52,12 @@ def check_imported_project(
     if not isinstance(existing, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
         return project, warnings
     if _location(existing) == _location(project):
+        if existing.managed_user and existing.hostname != project.hostname:
+            warnings.append(
+                f"the account {project.username} is still marked as the owner of "
+                f"{existing.hostname}, so delete would leave it alone. Correct that with: "
+                f"usermod -c '{managed_user_gecos(project.hostname)}' {project.username}"
+            )
         return replace(
             project,
             managed_user=existing.managed_user,

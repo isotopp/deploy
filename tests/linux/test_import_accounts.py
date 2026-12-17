@@ -139,6 +139,8 @@ def test_delete_after_an_import_never_removes_another_managed_account(
         assert result.returncode == 0, result.stderr
 
     result = import_site({"username": "victim", "hostname": "victim.example.net"})
+    assert "already used by project victim" in result.stderr.splitlines()[-1]
+    result = import_site({"username": "victim"})
     assert result.returncode == 0, result.stderr
     assert "no longer" in result.stdout
     assert deploy_cli("delete", "site").returncode == 0
