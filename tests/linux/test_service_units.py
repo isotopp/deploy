@@ -108,7 +108,8 @@ def succeed(result: subprocess.CompletedProcess[str]) -> str:
 
 def refused(result: subprocess.CompletedProcess[str], reason: str) -> None:
     assert result.returncode != 0
-    assert reason in result.stderr.splitlines()[-1]
+    # The error can have several lines, such as the next step.
+    assert reason in result.stderr[result.stderr.rindex("error: ") :]
 
 
 # A site named like a system service
