@@ -103,6 +103,102 @@ def systemctl(linux_container: None, tmp_path: Path) -> StubSystemctl:
     return stub
 
 
+# Starts the real Apache, and behaves like systemctl where deploy depends on it.
+SYSTEMCTL = r"""#!/usr/bin/python3 -I
+import pathlib, subprocess, sys, time
+here = pathlib.Path(__file__).parent
+starts, words = here / "starts", here / "words"
+arguments = sys.argv[1:]
+PID_FILE = pathlib.Path("/run/httpd/httpd.pid")
+with open(here / "calls.log", "a") as log:
+    log.write(" ".join(arguments) + "\n")
+
+
+def running():
+    for path in pathlib.Path("/proc").glob("[0-9]*/stat"):
+        try:
+            text = path.read_text()
+        except OSError:
+            continue
+        # Nothing reaps a daemon in the container, so ignore dead ones (Z).
+        if "(httpd)" in text and text.rpartition(")")[2].split()[0] != "Z":
+            return True
+    return False
+
+
+def kill():
+    subprocess.run(["pkill", "-KILL", "-x", "httpd"])
+    while running():
+        time.sleep(0.05)
+    PID_FILE.unlink(missing_ok=True)
+
+
+def start():
+    recent = [float(t) for t in starts.read_text().split()] if starts.exists() else []
+    recent = [t for t in recent if t > time.time() - 10]
+    if len(recent) >= 5:
+        sys.exit("Job for httpd.service failed. Start request repeated too quickly.")
+    starts.write_text(" ".join(map(str, [*recent, time.time()])))
+    with open(words, "w") as output:
+        code = subprocess.run(["/usr/sbin/httpd"], stdout=output, stderr=output).returncode
+    # systemd waits until Apache has read its configuration a second time and is ready.
+    while not code and not PID_FILE.exists():
+        code = 0 if running() else 1
+        time.sleep(0.02)
+    if code:
+        sys.exit("Job for httpd.service failed because the control process exited.")
+
+
+if "httpd.service" not in arguments:
+    sys.exit(0)
+if "kill" in arguments:
+    if not running():
+        sys.exit("Failed to kill unit httpd.service: No such process")
+    kill()
+elif "restart" in arguments:
+    kill()
+    start()
+elif "start" in arguments:
+    running() or start()
+elif "reload" in arguments:
+    # A test can let it fail, do nothing or stop Apache.
+    trouble = here / "reload-trouble"
+    words = trouble.read_text() if trouble.exists() else ""
+    if words == "fails":
+        sys.exit("Job for httpd.service failed.")
+    if words == "kills":
+        kill()
+    if not words:
+        sys.exit(subprocess.run(["/usr/sbin/httpd", "-k", "graceful"]).returncode)
+elif "stop" in arguments:
+    kill()
+elif "reset-failed" in arguments:
+    starts.unlink(missing_ok=True)
+elif "is-active" in arguments or "status" in arguments:
+    sys.exit(0 if running() else 3)
+"""
+
+
+@pytest.fixture
+def systemd(systemctl) -> Iterator[Callable[..., subprocess.CompletedProcess[str]]]:
+    """Replace the stub by one that runs Apache, counts its starts and fails like systemd."""
+    script = systemctl.directory / "systemctl"
+    script.write_text(SYSTEMCTL, encoding="utf-8")
+    journal = systemctl.directory / "journalctl"
+    journal.write_text(
+        "#!/bin/sh\n"
+        f'case "$*" in *SYSLOG_IDENTIFIER=httpd*) cat {systemctl.directory}/words;; esac\n',
+        encoding="utf-8",
+    )
+    journal.chmod(0o755)
+
+    def run(*arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([script, *arguments], capture_output=True, text=True, check=False)
+
+    yield run
+    run("stop", "httpd.service")
+
+
 DeployCommand = Callable[..., subprocess.CompletedProcess[str]]
 # tests/linux/run.sh mounts the source of this version from the Git history.
 OLD_SOURCE = Path("/opt/deploy-1.0.5/src")

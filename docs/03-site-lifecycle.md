@@ -60,6 +60,47 @@ Versions up to 1.0.5 did not check this, so two of your sites may share a host n
 
 A backup copy of a record, such as `/etc/projects/wiki.bak`, does not count as a clash with `wiki`. Better keep copies elsewhere, because `deploy` treats every file there as a project.
 
+## Certificates Of New Sites
+
+Apache asks Let's Encrypt for one certificate with the names of all sites. It can do so only while it runs, so a new site first has no certificate. `create`, `adopt`, `import` and `restart` wait for it:
+
+1. Restart Apache. If the certificate has all names already, that is all. A restart of an old site takes less than a second.
+2. Otherwise wait until the new certificate is ready, at most 90 seconds.
+3. Reload Apache, so that it uses the certificate, and check that it does.
+
+`deploy` prints one line when it begins to wait and one at the end, on standard error. Other `deploy` commands wait in the meantime. You can press Ctrl-C: the site stays, and the message has the next step.
+
+`delete` and `start` do not wait. If a name is still missing then, they print a warning.
+
+### If The Certificate Does Not Come
+
+This is a warning. The site is set up, Apache runs, and the exit status is 0. Browsers warn about the new site until it has its certificate. `deploy` stops waiting when Let's Encrypt reports a problem, and shows it:
+
+| The message names | What to do |
+|---|---|
+| DNS, or a name that does not resolve | Give the site a DNS entry with the address of this server. A new entry can take some hours until everybody sees it. |
+| a connection, a timeout, or a wrong answer | Let's Encrypt must reach this server from the internet on port 80. Look at the firewall, at the port forwarding of your router, and at the address in DNS. |
+| a rate limit, or too many requests | Wait as long as the message says. More attempts make it worse. |
+| an existing replacement order | Let's Encrypt still has an earlier request of this server. This ends by itself, but it can take days. The message has a way around it. |
+
+**One bad name holds up all new sites**, because there is only one certificate. The message names the site. Correct its DNS entry, or delete that site. Old sites keep the old certificate and work.
+
+Apache tries again by itself, but it uses a new certificate only after a reload. So run this when the problem is solved, or after ten minutes:
+
+```sh
+deploy restart wiki
+```
+
+It asks again at once. Do not repeat it without a change: Let's Encrypt allows only some failed attempts in an hour.
+
+### What A Reload Does To Connections
+
+Visitors do not notice it. New connections get the new certificate. Open ones, such as downloads and WebSockets of `proxy` and `go` sites, go on with the old certificate until they end. A `wsgi` application starts anew: requests that it works on get about three seconds to finish. The restart before it is harder and cuts all connections.
+
+### If Deploy Cannot See The Certificate
+
+`deploy` reads the files of Apache's certificate module in `/var/lib/httpd/md`. If they are elsewhere or look different, it pauses for five seconds and restarts Apache a second time, which often is enough. It does not wait at all if Apache has no such module, or if you set `MDRenewMode manual`.
+
 ## If Apache Refuses A Change
 
 One mistake in one file can stop Apache, and with it every site. So `create`, `adopt`, `import`, `restart`, `start`, `delete` and `bootstrap-apache` work like this:
@@ -115,11 +156,11 @@ If the site that you are deleting is itself the problem, `deploy delete <name>` 
 
 ### Interruptions
 
-If you press Ctrl-C or lose the connection before Apache restarts, `deploy` puts the old files back. If it happens during the restart, `deploy` finishes the restart first, which takes some seconds. Then it stops, and the change stays.
+If you press Ctrl-C or lose the connection before Apache restarts, `deploy` puts the old files back. If it happens during the restart, `deploy` finishes the restart first, which takes some seconds. Then it stops, and the change stays: the site is set up, and you need not repeat the command. The same is true while `deploy` [waits for the certificate](#certificates-of-new-sites), which ends at once. The message says so, and has the next step. `delete` has more steps after the restart, so see [below](#if-delete-stops-halfway).
 
 If `deploy` is killed with `kill -9`, or the server loses power, nothing can be put back. Each file is then either old or new, never half written. After `kill -9` or a restart of the server, the next `deploy` command of root says so.
 
-Only one `deploy` command changes Apache at a time. Others wait for it.
+Only one `deploy` command changes Apache at a time. Others wait for it, for at most five minutes.
 
 ## Show
 
@@ -267,7 +308,7 @@ If 1.0.5 replaced a service of the system, `delete` removes only the file of `de
 
 `restart <name>` rewrites the project Apache site config, regenerates TLS state, [checks the configuration](#if-apache-refuses-a-change), and restarts Apache. It also works if Apache is not running.
 
-Apache restarts twice, with five seconds between. A new name needs a certificate, which Apache gets after the first restart and uses after the second.
+If the certificate lacks a name, `restart` [waits for a new one](#certificates-of-new-sites). So it is also the way to get a certificate that did not come with `create`.
 
 For `go` sites it also restarts the systemd service.
 
@@ -486,7 +527,14 @@ For `go` sites, `delete` also removes the service and its `.before-confine` file
 4. Write the backup and read it back.
 5. Remove the service, the account with its home, and at last the project record.
 
-If a later step fails, `delete` stops. Up to step 4, all data is still there, but the site is offline. The message says what to do. Then run `deploy delete <name>` again, or bring the site back with `deploy restart <name>`. A repeated `delete` makes another complete backup, so look for superfluous ones afterwards.
+### If Delete Stops Halfway
+
+If step 3, 4 or 5 fails, or you press Ctrl-C, `delete` stops. The site is offline then. The message says what is still there and what to do:
+
+- **Up to step 4**, all data is still there. Run `deploy delete <name>` again, or bring the site back with `deploy restart <name>`.
+- **In step 5**, the backup is complete, and the service or files of the account may be gone. Run `deploy delete <name>` again to finish.
+
+A repeated `delete` makes another backup of what is there then. So keep the first one until you have looked into both.
 
 The usual reasons for a failed backup:
 

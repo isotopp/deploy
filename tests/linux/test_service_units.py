@@ -231,7 +231,8 @@ def test_export_and_import_keep_the_service_of_a_site_from_1_0_5(
     succeed(deploy_cli("restart", "wiki"))
 
     assert "service_name" not in json.loads((RECORDS / "wiki").read_text())
-    assert systemctl.calls()[-7] == "restart wiki.service"
+    others = [call for call in systemctl.calls() if "httpd" not in call]
+    assert others[-1] == "restart wiki.service"
 
 
 @pytest.mark.parametrize("force", [(), ("--force",)])

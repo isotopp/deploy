@@ -7,8 +7,11 @@ import os
 import pwd
 import re
 import shutil
+import signal
 import subprocess
+import sys
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
@@ -231,11 +234,82 @@ def test_sr10_account_and_home_stay_if_the_archive_fails(
     assert content(archive, "home/blog/checkout/upload") == b"photo"
 
 
-def test_ctrl_c_removes_the_incomplete_archive(deploy_cli, systemctl, blog, program) -> None:
-    program("tar", "echo part; kill -INT $PPID; sleep 1; exit 0")
-    assert deploy_cli("delete", "blog").returncode != 0
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+@pytest.mark.parametrize("moment", ["restart", "backup"])
+def test_an_interrupted_delete_says_that_the_site_is_offline(
+    deploy_cli, systemctl, blog, program, moment, number
+) -> None:
+    interrupt = f"kill -{number} $PPID; sleep 1"
+    if moment == "restart":
+        program("systemctl", f'[ "$*" != "restart httpd.service" ] || {{ {interrupt}; }}')
+    else:
+        program("tar", f"echo part; {interrupt}; exit 0")
+
+    result = deploy_cli("delete", "blog")
+
+    assert result.returncode == 128 + number
     assert archives() == []
-    assert account_exists() and RECORD.exists()
+    assert account_exists() and RECORD.exists() and not SITE_FILE.exists()
+    message = last_error(result)
+    assert "site blog is offline" in message
+    assert "account blog, its home directory and the project record are still there" in message
+    assert "'deploy delete blog'" in message and "'deploy restart blog'" in message
+    assert "not undone" not in message
+    # Both ways on work.
+    systemctl_works_again(program)
+    (systemctl.directory / "tar").unlink(missing_ok=True)
+    succeed(deploy_cli("restart", "blog"))
+    assert SITE_FILE.is_file()
+    succeed(deploy_cli("delete", "blog"))
+    assert not account_exists() and not RECORD.exists()
+
+
+def systemctl_works_again(program) -> None:
+    program("systemctl", "exit 0")
+
+
+def test_ctrl_c_while_delete_waits_for_processes(deploy_cli, systemctl, blog) -> None:
+    process = subprocess.Popen(["sudo", "-u", "blog", "sleep", "60"], cwd="/")
+    deploy = subprocess.Popen(
+        [sys.executable, "-m", "deploy.cli", "delete", "blog"],
+        env={**os.environ, "PATH": f"{systemctl.directory}:{os.environ['PATH']}"},
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd="/",
+    )  # fmt: skip
+    try:
+        before = len(systemctl.calls())
+        deadline = time.monotonic() + 30
+        while "--no-pager status httpd.service" not in systemctl.calls()[before:]:
+            assert time.monotonic() < deadline and deploy.poll() is None
+            time.sleep(0.05)
+        time.sleep(1)
+        deploy.send_signal(signal.SIGINT)
+        _, errors = deploy.communicate(timeout=20)
+    finally:
+        subprocess.run(["pkill", "-u", "blog"], check=False)
+        process.wait()
+    assert deploy.returncode == 130
+    assert "site blog is offline" in errors and "'deploy restart blog'" in errors
+
+
+@pytest.mark.parametrize("done", [False, True])
+def test_ctrl_c_while_the_account_is_removed(deploy_cli, systemctl, blog, program, done) -> None:
+    (HOME / "upload").write_text("photo")
+    real = "/usr/sbin/userdel -r blog; " if done else ""
+    program("userdel", f"{real}kill -INT $PPID; sleep 1")
+
+    result = deploy_cli("delete", "blog")
+
+    assert result.returncode == 130
+    [archive] = archives()
+    assert content(archive, "home/blog/upload") == b"photo"
+    message = last_error(result)
+    assert "site blog is offline" in message and str(archive) in message
+    assert "'deploy delete blog'" in message and "deploy restart" not in message
+    assert ("account blog is gone" in message) == done
+    assert ("may be incomplete" in message) != done
+    (systemctl.directory / "userdel").unlink()
+    succeed(deploy_cli("delete", "blog"))
+    assert not account_exists() and not RECORD.exists()
 
 
 def test_the_commands_after_a_forced_delete_finish_the_work(deploy_cli, blog, program) -> None:
@@ -345,7 +419,7 @@ def test_a_running_process_keeps_the_account(deploy_cli, blog, python_patch, for
 
 def test_delete_waits_for_a_process_that_is_about_to_end(deploy_cli, blog, python_patch) -> None:
     """The user manager of systemd outlives `sudo` by about ten seconds."""
-    # Longer than the pause between the two Apache restarts.
+    # It ends while delete waits, which is at most 20 seconds.
     process = subprocess.Popen(["sudo", "-u", "blog", "sleep", "12"], cwd="/")
     succeed(deploy_cli("delete", "blog"))
     assert process.wait() == 0

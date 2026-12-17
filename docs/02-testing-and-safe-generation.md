@@ -99,6 +99,12 @@ Standard output then has one JSON document and nothing else. Warnings, and the o
 programs such as `git` and `systemctl`, go to standard error. With `logs`, the lines of the
 logs go there too. Options such as `--json` and `--dry-run` come before the command.
 
+### What A Preview Leaves Out
+
+`--dry-run` and `--configtest` wait for nothing. They show the
+[wait for the certificate](03-site-lifecycle.md#certificates-of-new-sites) and the reload after
+it, although a live command needs them only if the certificate lacks a name.
+
 ## Errors And Exit Status
 
 If something is wrong, `deploy` prints a line that starts with `error:` to standard error. It
@@ -165,7 +171,7 @@ If Apache refuses a change or does not start, `error` also has an object `apache
 | `type` | Meaning |
 |---|---|
 | `usage` | The arguments are wrong. Exit status 2. |
-| `interrupted` | Ctrl-C. Exit status 130. |
+| `interrupted` | Ctrl-C (exit status 130), SIGTERM (143) or a lost connection (129). The notes say what is true now. |
 | `root_required` | The command needs root. Nothing was changed. |
 | `project_not_found` | There is no such project, or no such file to import. |
 | `project_validation` | A value is not allowed, in an option or in a project record. |
@@ -174,7 +180,7 @@ If Apache refuses a change or does not start, `error` also has an object `apache
 | `service_unit` | The service belongs to the system or to another site, cannot be replaced, or does not keep running with `--confine`. |
 | `backup` | `delete` could not save the data of a site, so it kept the account and its files. |
 | `apache_config` | Apache refuses the configuration. The files are as before, and Apache was [left alone](03-site-lifecycle.md#if-apache-refuses-a-change). |
-| `apache_start` | Apache did not start after the change. The files are as before. `apache_running` says whether Apache runs again. |
+| `apache_start` | Apache did not start after the change. The files are as before. Or it stopped later, while `deploy` waited for the certificate. Then the change stays. `apache_running` says whether Apache runs again. |
 | `apache_busy` | Another `deploy` command did not finish its change of Apache for five minutes. |
 | `source_repository` | The local Git tree cannot be used. |
 | `site_file` | A file in the site's checkout cannot be used, such as `pyproject.toml`. |
@@ -190,6 +196,10 @@ If Apache refuses a change or does not start, `error` also has an object `apache
 
 Later versions may add more types.
 
+A certificate that does not come is not an error. The exit status is 0, and `warnings` in the
+result has the reason. See
+[If The Certificate Does Not Come](03-site-lifecycle.md#if-the-certificate-does-not-come).
+
 ### After A Failed Command
 
 `deploy` puts the project record and the files of Apache back if a step fails before Apache was
@@ -202,9 +212,13 @@ does not undo other steps, such as a new account. First correct what the message
   `deploy restart <name>` instead.
 - **`delete`:** run it again. It removes the project record last, so this works until everything
   is gone. [Delete](03-site-lifecycle.md#delete) explains what is saved, and when.
-- **`create`:** the message says what is left, such as the account, and has the command that
-  removes it. Do that, then run `create` again. If it says that the project exists already, the
-  site is complete, so run `deploy restart <name>` instead.
+- **`create`:** the message says what this command has made, such as the account, and has the
+  command that removes it. Do that, then run `create` again. If it says that the project exists
+  already, the site is complete, so run `deploy restart <name>` instead.
+
+After Ctrl-C or a lost connection, read the message first. If it says that the change is
+complete, the site is set up and stays, and there is nothing to repeat or to remove. See
+[Interruptions](03-site-lifecycle.md#interruptions).
 
 Removing an account deletes all its files. So before you do it by hand, make sure that `deploy`
 made it for this site. The output of this command must contain `Website owner`, followed by the host name of the
@@ -307,5 +321,9 @@ from `tests/linux/conftest.py` are available:
 - `old_deploy_cli(...)` does the same with version 1.0.5.
 - `systemctl.calls()` lists the calls `deploy` made to a stub `systemctl`, which
   always succeeds. The container runs no systemd. `apachectl configtest` is the real one.
+- `systemd` replaces that stub by one that starts and reloads the real Apache, with systemd's
+  limit of five starts in ten seconds.
+- `host` and `server` in `test_certificates.py` have a certificate authority of their own, Pebble,
+  which a test can make slow or let refuse. Nothing contacts Let's Encrypt.
 - `source_repository({"index.html": "hello"})` creates a Git repository under
   `/srv`. Use its `path`, `commit({...})` and `git(...)` to change it.
