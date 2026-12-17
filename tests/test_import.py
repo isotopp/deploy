@@ -306,7 +306,7 @@ def test_a_broken_stored_record_is_named_as_the_problem(host, content) -> None:
 def test_an_exported_project_can_be_imported(host, capsys, kind) -> None:
     # Older versions of import stored a fragment for every type.
     host.store(RECORDS[kind], FRAGMENT)
-    assert host.run("export", "site") == 0
+    assert host.run("export", "site", mode=()) == 0
     assert Path("site.conf").exists() == (kind == "custom")
     assert ("not exported" in capsys.readouterr().err) == (kind != "custom")
     assert host.run("import", "--accept-fragment", "site") == 0

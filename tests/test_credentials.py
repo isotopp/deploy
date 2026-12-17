@@ -145,7 +145,7 @@ def test_addresses_without_credentials_stay_valid_and_visible(host, capsys, sour
     host.store(source)
     assert host.run("update", "site") == 0
     assert "warning" not in capsys.readouterr().err
-    assert host.run("export", "site") == 0
+    assert host.run("export", "site", options=()) == 0
     assert host.run("import", "site") == 0
     assert json.loads(Path("stage/server/projects/site").read_text())["source"] == source
 

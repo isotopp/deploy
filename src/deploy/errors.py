@@ -28,6 +28,10 @@ class SiteFileError(DeployError):
     """Raised when a file in a site's checkout cannot be used."""
 
 
+class ExportError(DeployError):
+    """Raised when export cannot write its files safely."""
+
+
 class CreatePreflightError(DeployError):
     """Raised when a create operation is not safe to start."""
 
