@@ -150,6 +150,45 @@ def test_files_of_others_are_named_and_do_not_stop_the_update(
     assert stat.S_IMODE((CHECKOUT / "closed").stat().st_mode) == 0o700
 
 
+def test_se07_names_that_a_site_chose_cannot_control_the_terminal(
+    deploy_cli, source_repository
+) -> None:
+    source = source_repository({"index.html": "one\n"})
+    assert create(deploy_cli, source.path).returncode == 0
+    # What root left there, and what its owner can still rename.
+    names = [f"{number:02}\nerror: run this\x1b[2J" for number in range(12)]
+    for name in names:
+        (CHECKOUT / name).write_text("secret")
+        (CHECKOUT / name).chmod(0o600)
+
+    result = deploy_cli("update", "blog")
+
+    assert result.returncode == 0, result.stderr
+    assert "\x1b" not in result.stderr and "\nerror: run this" not in result.stderr
+    named = [line for line in result.stderr.splitlines() if "only root can read it" in line]
+    assert len(named) == 10 and "\\x1b[2J" in named[0]
+    assert "2 more" in result.stderr
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_se07_the_updater_cannot_control_the_terminal_by_its_words(
+    deploy_cli, source_repository, fails
+) -> None:
+    source = source_repository({"index.html": "one\n"})
+    assert create(deploy_cli, source.path).returncode == 0
+    program = "false" if fails else "true"
+    source.commit(
+        {"pyproject.toml": f'[tool.deploy]\nupdater = ["{program}", "\\u001b[2J\\nerror: x"]\n'}
+    )
+
+    result = deploy_cli("--verbose", "update", "blog")
+
+    assert (result.returncode != 0) == fails
+    output = result.stdout + result.stderr
+    assert "\x1b" not in output and "\nerror: x" not in output
+    assert "\\x1b[2J\\nerror: x" in output
+
+
 def test_update_runs_the_updater_of_the_code_it_pulled(deploy_cli, source_repository) -> None:
     source = source_repository({"index.html": "one\n"})
     assert create(deploy_cli, source.path).returncode == 0

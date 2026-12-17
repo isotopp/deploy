@@ -263,12 +263,14 @@ def return_old_root_files(project: DeployProject, options: CommonOptions) -> Non
     left_alone = return_root_owned_files(
         Path(project.home), project.project_dir, user.pw_uid, user.pw_gid
     )
-    for path in left_alone:
+    for path in left_alone[:MAX_PATHS_SHOWN]:
+        # The site chooses the names, which must not control the terminal.
         print(
-            f"warning: {path} belongs to root and only root can read it; left unchanged",
+            f"warning: {str(path)!r} belongs to root and only root can read it; left unchanged",
             file=sys.stderr,
         )
 
+    _warn_about_more_paths(len(left_alone))
 
 @dataclass(frozen=True)
 class AccountRemoval:
@@ -440,9 +442,13 @@ def _change_modes(
             "to another user or is protected; Apache may be unable to read it",
             file=sys.stderr,
         )
-    if len(unchanged) > MAX_PATHS_SHOWN:
+    _warn_about_more_paths(len(unchanged))
+
+
+def _warn_about_more_paths(count: int) -> None:
+    if count > MAX_PATHS_SHOWN:
         print(
-            f"warning: the same is true for {len(unchanged) - MAX_PATHS_SHOWN} more paths",
+            f"warning: the same is true for {count - MAX_PATHS_SHOWN} more paths",
             file=sys.stderr,
         )
 
