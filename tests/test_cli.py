@@ -5,6 +5,16 @@ from pathlib import Path
 from deploy.cli import main
 from deploy.errors import CreatePreflightError, ImportPreflightError
 
+# Both as the site user.
+READ_KEKS_UPDATER = (
+    "sudo -u keks -- sh -c 'test -e \"$1\" || test -L \"$1\" || exit 3; "
+    "test -f \"$1\" && exec cat -- \"$1\"' sh /home/keks/checkout/pyproject.toml\n"
+)
+RUN_KEKS_UPDATER = (
+    "sudo -u keks -- sh -lc 'cd /home/keks/checkout && exec "
+    """'"'"'<updater named in /home/keks/checkout/pyproject.toml, if any>'"'"''\n"""
+)
+
 
 def test_show_projects_as_json(tmp_path, capsys) -> None:
     project_dir = tmp_path / "projects"
@@ -349,6 +359,7 @@ def test_create_static_site_does_not_uv_sync(tmp_path, capsys) -> None:
         "git remote set-url origin /home/codex/site'\n"
         "chmod 711 /home/keks\n"
         "chmod -R a+rX /home/keks/checkout\n"
+        f"{READ_KEKS_UPDATER}{RUN_KEKS_UPDATER}"
     )
     assert not Path(private[0]).exists()
     assert "uv sync" not in cmdlog
@@ -1140,6 +1151,7 @@ def test_update_local_git_pulls_a_bundle_as_the_site_user(tmp_path, git_config) 
         f"{in_checkout} -c gc.autoDetach=false "
         "-c url.PRIVATE/source.bundle.insteadOf=/home/kris/keks pull --rebase'\n"
         "rm -rf PRIVATE\n"
+        f"{READ_KEKS_UPDATER}{RUN_KEKS_UPDATER}"
         "chmod 711 /home/keks\n"
         "chmod -R a+rX /home/keks/checkout\n"
     )
@@ -1148,16 +1160,15 @@ def test_update_local_git_pulls_a_bundle_as_the_site_user(tmp_path, git_config) 
     assert "/home/keks/checkout" in git_config.read_text(encoding="utf-8")
 
 
-def test_update_runs_a_systemctl_updater_as_the_site_user(tmp_path) -> None:
+def test_update_preview_does_not_claim_to_know_the_updater(tmp_path, capsys) -> None:
     checkout = tmp_path / "home/checkout"
     checkout.mkdir(parents=True)
-    (checkout / "pyproject.toml").write_text(
-        '[tool.deploy]\nupdater = ["systemctl", "link", "./evil.service"]\n', encoding="utf-8"
-    )
+    # What is there now says nothing about the commit that a real run would pull.
+    (checkout / "pyproject.toml").write_text("not valid", encoding="utf-8")
     project_dir = tmp_path / "projects"
     project_dir.mkdir()
     record = {
-        "type": "static_site",
+        "type": "wsgi_site",
         "project": "keks",
         "hostname": "keks.home.koehntopp.de",
         "source_type": "git",
@@ -1167,15 +1178,16 @@ def test_update_runs_a_systemctl_updater_as_the_site_user(tmp_path) -> None:
         "home": str(checkout.parent),
     }
     (project_dir / "keks").write_text(json.dumps(record), encoding="utf-8")
-    staging = tmp_path / "staging"
 
-    arguments = ["--configtest", str(staging), "--project-dir", str(project_dir), "update", "keks"]
-    assert main(arguments) == 0
+    assert main(["--json", "--dry-run", "--project-dir", str(project_dir), "update", "keks"]) == 0
 
-    lines = (staging / "cmdlog.sh").read_text(encoding="utf-8").splitlines()
-    systemctl = [line for line in lines if "systemctl link" in line]
-    assert len(systemctl) == 1
-    assert systemctl[0].startswith("sudo -u keks -- ")
+    commands = json.loads(capsys.readouterr().out)["commands"]
+    assert [command[-1] for command in commands] == [
+        "--hard",
+        "--rebase",
+        "sync",
+        f"<updater named in {checkout}/pyproject.toml, if any>",
+    ]
 
 
 def test_update_skips_proxy_project(tmp_path, capsys) -> None:
@@ -1233,7 +1245,9 @@ def test_update_go_site_builds_and_restarts_service(tmp_path, capsys) -> None:
     assert "git reset --hard" in cmdlog
     assert "insteadOf=/home/kris/wiki pull --rebase'" in cmdlog
     assert "cd /home/wiki/checkout && exec go build -o wiki" in cmdlog
-    assert "systemctl restart wiki.service" in cmdlog
+    assert "\nsystemctl restart wiki.service\n" in cmdlog
+    assert "cd /home/wiki/checkout\n" not in cmdlog
+    assert "updater" not in cmdlog
 
 
 def test_create_wsgi_local_git_uses_checkout_and_updater(tmp_path, capsys) -> None:
@@ -1287,8 +1301,12 @@ def test_create_wsgi_local_git_uses_checkout_and_updater(tmp_path, capsys) -> No
     assert "sudo -u demo -- sh -lc 'cd /home/demo/checkout && exec " in cmdlog
     assert " sync'" in cmdlog
     assert "sudo -u demo -- sh -lc 'cd /home/demo/checkout && exec ln -sfn .venv venv'" in cmdlog
-    assert "cd /home/demo/checkout && exec " in cmdlog
-    assert " run python -m demo.update'" in cmdlog
+    # The updater comes from the commit that is deployed, not from the operator's working tree.
+    assert "demo.update" not in cmdlog
+    read, sync, updater = (
+        cmdlog.index(text) for text in ("exec cat -- ", " sync'", "<updater named in ")
+    )
+    assert read < sync < updater
 
 
 def test_create_rejects_existing_user(tmp_path) -> None:

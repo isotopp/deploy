@@ -1,22 +1,37 @@
-from deploy.gitops import (
-    build_update_plan,
-    discover_updater,
-)
+import pytest
+
+from deploy.gitops import build_update_plan, updater_from_toml
 from deploy.models import GoSiteProject
 
 
-def test_discover_updater_from_pyproject(tmp_path) -> None:
-    (tmp_path / "pyproject.toml").write_text(
-        (
-            '[project]\nname = "demo"\nversion = "0.1.0"\n'
-            '[tool.deploy]\nupdater = ["uv", "run", "python", "-m", "demo.update"]\n'
-        ),
-        encoding="utf-8",
+def test_updater_from_toml() -> None:
+    text = (
+        '[project]\nname = "demo"\nversion = "0.1.0"\n'
+        '[tool.deploy]\nupdater = ["uv", "run", "python", "-m", "demo.update"]\n'
     )
 
-    updater = discover_updater(tmp_path)
+    assert updater_from_toml(text) == ("uv", "run", "python", "-m", "demo.update")
+    assert updater_from_toml('[project]\nname = "demo"\n') is None
 
-    assert updater == ("uv", "run", "python", "-m", "demo.update")
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ('a = 1\nsecret "value"\n', "not valid TOML (line 2, column 8)"),
+        ("secret", "not valid TOML (end of document)"),
+        ("a = " + "[" * 100_000, "not valid TOML"),
+        ("a = " + "9" * 5_000, "not valid TOML"),
+        ('a = "secret\udcff"', "not UTF-8 text"),
+        ('[tool.deploy]\nupdater = ["a\\u0000b"]', "not valid: the updater contains a null"),
+    ],
+    ids=["syntax", "truncated", "nested", "number", "bytes", "null"],
+)
+def test_invalid_pyproject_is_explained_without_its_content(text, message) -> None:
+    with pytest.raises(ValueError) as error:
+        updater_from_toml(text)
+
+    assert str(error.value).startswith(message)
+    assert "secret" not in str(error.value)
 
 
 def test_update_plan_for_go_site_builds_and_restarts_service(tmp_path) -> None:
@@ -37,7 +52,9 @@ def test_update_plan_for_go_site_builds_and_restarts_service(tmp_path) -> None:
     plan = build_update_plan(project)
 
     assert plan.supported is True
-    assert plan.commands[0] == ("git", "reset", "--hard")
-    assert plan.commands[1] == ("git", "-c", "gc.autoDetach=false", "pull", "--rebase")
-    assert plan.commands[2] == ("go", "build", "-o", "wiki")
-    assert plan.commands[3] == ("systemctl", "restart", "wiki.service")
+    assert plan.pull_commands == (
+        ("git", "reset", "--hard"),
+        ("git", "-c", "gc.autoDetach=false", "pull", "--rebase"),
+    )
+    assert plan.build_commands == (("go", "build", "-o", "wiki"),)
+    assert plan.restart_command == ("systemctl", "restart", "wiki.service")

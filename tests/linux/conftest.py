@@ -92,10 +92,12 @@ def deploy_cli(
 ) -> Callable[..., subprocess.CompletedProcess[str]]:
     """Run the real command line as root, with the stub `systemctl` first in PATH."""
 
-    def run(*args: str) -> subprocess.CompletedProcess[str]:
+    def run(*args: str, cwd: str = "/") -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, "-m", "deploy.cli", *args],
-            cwd="/",
+            cwd=cwd,
+            # A hang is a failure, not a reason to stop the whole run.
+            timeout=120,
             env={**os.environ, "PATH": f"{systemctl.directory}:{os.environ['PATH']}"},
             capture_output=True,
             text=True,

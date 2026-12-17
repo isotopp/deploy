@@ -6,26 +6,41 @@ import sys
 from pathlib import Path
 
 from .command_common import CommonOptions, source_backed_backup_path, source_backed_home
-from .errors import AdoptPreflightError, CreatePreflightError, UpdatePreflightError
+from .errors import (
+    AdoptPreflightError,
+    CreatePreflightError,
+    OutputLimitError,
+    SiteFileError,
+    UpdatePreflightError,
+)
 from .gitops import (
     clone_command,
-    discover_updater,
     local_git_source,
     normalize_runtime_command,
     resolved_uv_executable,
     set_origin_command,
+    updater_from_toml,
 )
 from .models import DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
 from .ownership import return_root_owned_files
-from .runner import CommandRunner
+from .runner import CommandRunner, OutputLimit
 from .runtime import RunMode
-from .source_bundle import bundle_path_for, require_source_branch, source_bundle
+from .source_bundle import (
+    SourceBackedProject,
+    bundle_path_for,
+    require_source_branch,
+    source_bundle,
+)
 
 MANAGED_USER_GECOS_PREFIX = "Website owner "
 # Fail instead of waiting for a user name or password.
 GIT_ENVIRONMENT = {"GIT_TERMINAL_PROMPT": "0"}
 # Git looks at the current directory first and fails if that is in a broken repository.
 GLOBAL_GIT_CONFIG = ("git", "-C", "/", "config", "--global")
+PYPROJECT_LIMIT = OutputLimit(size=256 * 1024, seconds=10)
+# Prints a file's content; the exit code tells a missing file from an unusable one.
+READ_FILE = 'test -e "$1" || test -L "$1" || exit 3; test -f "$1" && exec cat -- "$1"'
+READ_FILE_MISSING = 3
 
 
 def ensure_fresh_source_backed_target(project: DeployProject, options: CommonOptions) -> None:
@@ -117,21 +132,45 @@ def provision_source_backed_project(project: DeployProject, options: CommonOptio
             env=GIT_ENVIRONMENT,
         )
     normalize_static_site_permissions(project, options)
+    updater = read_updater(project, options)
     if isinstance(project, WsgiSiteProject):
         runner.run([resolved_uv_executable(), "sync"], cwd=checkout_path, username=project.username)
         runner.run(["ln", "-sfn", ".venv", "venv"], cwd=checkout_path, username=project.username)
-
-    updater: tuple[str, ...] | None = None
-    if project.source_type == "local_git":
-        updater = discover_updater(Path(project.source))
-    elif options.execution.mode is RunMode.LIVE and checkout_path.exists():
-        updater = discover_updater(checkout_path)
     if updater is not None:
-        runner.run(
-            list(normalize_runtime_command(updater)),
-            cwd=checkout_path,
+        runner.run(list(updater), cwd=checkout_path, username=project.username)
+
+
+def read_updater(project: SourceBackedProject, options: CommonOptions) -> tuple[str, ...] | None:
+    """Read the updater from the checkout as the site user, who may have put anything there.
+
+    Without live execution nothing is read, and the result describes the updater.
+    """
+    assert project.home is not None
+    path = Path(project.home) / project.project_dir / "pyproject.toml"
+    problem = f"project {project.name}: cannot use {path}"
+    try:
+        result = CommandRunner(options.execution).run(
+            ["sh", "-c", READ_FILE, "sh", str(path)],
             username=project.username,
+            check=False,
+            limit=PYPROJECT_LIMIT,
         )
+    except OutputLimitError as exc:
+        raise SiteFileError(f"{problem}: cannot read it: {exc}") from None
+    if result.stdout is None:
+        return (f"<updater named in {path}, if any>",)
+    if result.returncode == READ_FILE_MISSING:
+        return None
+    if result.returncode != 0:
+        raise SiteFileError(
+            f"{problem}: cannot read it. It must be an ordinary file that "
+            f"{project.username} may read, or a link to one."
+        )
+    try:
+        updater = updater_from_toml(result.stdout)
+    except ValueError as exc:
+        raise SiteFileError(f"{problem}: {exc}. Correct it in the repository.") from None
+    return normalize_runtime_command(updater) if updater is not None else None
 
 
 def remove_old_safe_directories(

@@ -37,7 +37,8 @@ deploy --json --dry-run create wsgi webauthn \
 
 `--configtest <prefix>` writes staged output under a prefix and logs commands to `cmdlog.sh` instead of running them.
 Lines that start with `# deploy itself:` describe steps without an external command.
-`<current branch of ...>` stands for a value that only a real run reads.
+`<current branch of ...>` and `<updater named in ..., if any>` stand for values that only
+a real run reads.
 
 Use it for:
 

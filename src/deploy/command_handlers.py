@@ -25,6 +25,7 @@ from .source_backed import (
     normalize_static_site_permissions,
     provision_source_backed_project,
     purge_source_backed_project,
+    read_updater,
     remove_old_safe_directories,
     return_old_root_files,
 )
@@ -576,21 +577,28 @@ def update_project(name: str, options: CommonOptions) -> int:
                 read_source_branch(project, options)
         with reporter.step("return root-owned files") if reporter else _noop_context():
             return_old_root_files(project, options)
+    commands: list[tuple[str, ...]] = []
     if source_backed and plan.supported and plan.working_tree is not None:
         runner = CommandRunner(options.execution)
-        with (
-            reporter.step("run update commands") if reporter else _noop_context(),
-            source_bundle(project, bundle, options),
-        ):
-            for command in plan.commands:
-                # Other sites may name their own updater, which must never run as root.
-                as_root = isinstance(project, GoSiteProject) and command[0] == "systemctl"
-                runner.run(
-                    list(command),
-                    cwd=plan.working_tree,
-                    username=None if as_root else project.username,
-                    env=GIT_ENVIRONMENT if command[0] == "git" else None,
-                )
+
+        def run_as_site_user(command: tuple[str, ...], env: dict[str, str] | None = None) -> None:
+            runner.run(list(command), cwd=plan.working_tree, username=project.username, env=env)
+            commands.append(command)
+
+        with reporter.step("run update commands") if reporter else _noop_context():
+            with source_bundle(project, bundle, options):
+                for command in plan.pull_commands:
+                    run_as_site_user(command, GIT_ENVIRONMENT)
+            # Go sites have no updater.
+            updater = None if isinstance(project, GoSiteProject) else read_updater(project, options)
+            for command in plan.build_commands:
+                run_as_site_user(command)
+            if updater is not None:
+                run_as_site_user(updater)
+            if plan.restart_command is not None:
+                # The only command for root. It must not start in a directory of the site.
+                runner.run(list(plan.restart_command))
+                commands.append(plan.restart_command)
         with reporter.step("normalize static site permissions") if reporter else _noop_context():
             normalize_static_site_permissions(project, options)
     if options.json_output:
@@ -602,7 +610,7 @@ def update_project(name: str, options: CommonOptions) -> int:
                     "project": project,
                     "supported": plan.supported,
                     "working_tree": plan.working_tree,
-                    "commands": plan.commands,
+                    "commands": commands,
                     "reason": plan.reason,
                     "command_log": options.execution.command_log_path(),
                 }
@@ -616,7 +624,7 @@ def update_project(name: str, options: CommonOptions) -> int:
         print(f"reason: {plan.reason}")
     if plan.working_tree is not None:
         print(f"working_tree: {plan.working_tree}")
-    for command in plan.commands:
+    for command in commands:
         print("command:", " ".join(command))
     if options.execution.command_log_path() is not None:
         print(f"command_log: {options.execution.command_log_path()}")
