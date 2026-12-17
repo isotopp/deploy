@@ -63,3 +63,17 @@ written, validation, service units, the status page, hidden credentials, `export
 | ST-16 | `_has_account` repeats `_find_account`, and three warnings do not use `warn`. | Judgement | fixed in T-29 |
 | ST-17 | A test helper nobody uses, and an older test that `test_two_commands.py` covers better. | Judgement | fixed in T-29 |
 | ST-18 | Four test files have their own `wait_until`. | Judgement | declined: five lines, with different limits |
+
+## Second pass: Spec and security
+
+No criterion of T-25, T-27 and T-28 is missing. "Proven" means: run in the test container.
+
+| # | Severity | Finding | Resolution |
+|---|---|---|---|
+| SE-08 | Medium, proven | A visitor writes text into Apache's log that `deploy` takes for an answer of the certificate authority. It appears in a warning, or `deploy` hangs with the lock. Needs a refused certificate at that moment. | fixed in T-29 |
+| SE-09 | Medium, proven | `stop` calls a running command killed and removes its note. | fixed in T-29 |
+| SE-10 | Low to medium, proven | SIGTERM or a lost connection ends `create` and `update` without a message. | fixed in T-29 |
+| SE-11 | Low | The user `apache` can make `deploy` read a certificate file for minutes. | fixed in T-29 |
+| SE-12 | Hardening by the reviewer. Proven afterwards, so: medium | A site renames a directory of root in its home, and `delete` prints `rm -rf` for what a link in it leads to. | fixed in T-29 |
+
+SE-08, SE-09 and SE-11 exist only in code that was never released.

@@ -21,3 +21,5 @@ single ticket are in its [report](reports/).
 | D-11 | The Podman machine has 12 processors and 16 GB of memory. | The operator asked for it. Before, it had 6 processors and 2 GB, which is too little for several containers at once. | `podman machine set`, while the machine is stopped |
 | D-12 | One lock for the whole of each changing command. A command waits for at most 30 minutes, not 5. | `create` and `delete` can take minutes. Giving up changes nothing. | `WAIT_MINUTES` in `command_lock.py` |
 | D-13 | The findings of the second review are ticket T-29. | Same reason as D-08. | |
+| D-14 | T-29, T-26 and T-21 are merged one after the other with the host checks. The container suite runs once, on the final result. | T-26 and T-21 change only documentation, the version and tests. | |
+| D-15 | No third review of T-29. | It is small, each change has a test that failed before, and it only makes checks stricter. | `git log --grep "T-29"` shows it |
