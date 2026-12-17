@@ -5,14 +5,20 @@ from pathlib import Path
 from deploy.cli import main
 from deploy.errors import CreatePreflightError, ImportPreflightError
 
-# Both as the site user.
+# How every static site ends: the updater, if any, then the permissions, all as the site user.
 READ_KEKS_UPDATER = (
     "sudo -u keks -- sh -c 'test -e \"$1\" || test -L \"$1\" || exit 3; "
     "test -f \"$1\" && exec cat -- \"$1\"' sh /home/keks/checkout/pyproject.toml\n"
 )
-RUN_KEKS_UPDATER = (
+FINISH_KEKS = (
     "sudo -u keks -- sh -lc 'cd /home/keks/checkout && exec "
     """'"'"'<updater named in /home/keks/checkout/pyproject.toml, if any>'"'"''\n"""
+    "sudo -u keks -- env --chdir=/ find -H /home/keks -maxdepth 0 "
+    "'(' -user keks -exec chmod 711 '{}' + -o '!' -perm -001 -print0 ')'\n"
+    "sudo -u keks -- env --chdir=/ find -H /home/keks/checkout -name .git -prune "
+    "-o -type d -user keks '!' -perm -555 '!' -exec chmod a+rX '{}' ';' -print0 "
+    "-o -type f -user keks -exec chmod a+rX '{}' + "
+    "-o '!' -user keks '(' -type d '!' -perm -005 -o -type f '!' -perm -004 ')' -print0 -prune\n"
 )
 
 
@@ -357,9 +363,7 @@ def test_create_static_site_does_not_uv_sync(tmp_path, capsys) -> None:
         "rm -rf PRIVATE\n"
         f"{as_keks} 'cd /home/keks/checkout && exec "
         "git remote set-url origin /home/codex/site'\n"
-        "chmod 711 /home/keks\n"
-        "chmod -R a+rX /home/keks/checkout\n"
-        f"{READ_KEKS_UPDATER}{RUN_KEKS_UPDATER}"
+        f"{READ_KEKS_UPDATER}{FINISH_KEKS}"
     )
     assert not Path(private[0]).exists()
     assert "uv sync" not in cmdlog
@@ -1151,9 +1155,7 @@ def test_update_local_git_pulls_a_bundle_as_the_site_user(tmp_path, git_config) 
         f"{in_checkout} -c gc.autoDetach=false "
         "-c url.PRIVATE/source.bundle.insteadOf=/home/kris/keks pull --rebase'\n"
         "rm -rf PRIVATE\n"
-        f"{READ_KEKS_UPDATER}{RUN_KEKS_UPDATER}"
-        "chmod 711 /home/keks\n"
-        "chmod -R a+rX /home/keks/checkout\n"
+        f"{READ_KEKS_UPDATER}{FINISH_KEKS}"
     )
     assert not Path(private[0]).exists()
     # A preview leaves root's Git configuration alone.

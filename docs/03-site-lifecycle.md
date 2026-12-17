@@ -139,6 +139,7 @@ Behavior depends on site type:
   - `git reset --hard`
   - `git pull --rebase`
   - optional [updater](#updater) from `pyproject.toml`
+  - open the [permissions](#permissions-of-static-sites) for Apache
 - `wsgi`
   - `git reset --hard`
   - `git pull --rebase`
@@ -185,6 +186,17 @@ account and its home stay behind. Remove them with `userdel -r <user>` before yo
 
 `--dry-run` and `--configtest` pull nothing, so they cannot know the updater. They show
 `<updater named in ...>` instead.
+
+### Permissions Of Static Sites
+
+Apache reads a static site as its own user. So `create` and `update` end by opening the
+site for reading: the home gets mode 711, and everything in the checkout becomes readable
+for all users. `.git` directories are left out.
+
+The site's user makes these changes, so they cannot reach files of others. If such a file
+or directory in the checkout is closed, `deploy` prints a warning with its path and goes
+on. Visitors get an error for it. Look at the file first, as it may be private for a good
+reason. To publish it, commit it to the site's repository.
 
 ### Local Source Trees
 

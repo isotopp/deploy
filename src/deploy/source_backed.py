@@ -41,6 +41,8 @@ PYPROJECT_LIMIT = OutputLimit(size=256 * 1024, seconds=10)
 # Prints a file's content; the exit code tells a missing file from an unusable one.
 READ_FILE = 'test -e "$1" || test -L "$1" || exit 3; test -f "$1" && exec cat -- "$1"'
 READ_FILE_MISSING = 3
+# Name only this many unreadable files, because the site decides how many there are.
+MAX_PATHS_SHOWN = 10
 
 
 def ensure_fresh_source_backed_target(project: DeployProject, options: CommonOptions) -> None:
@@ -131,13 +133,14 @@ def provision_source_backed_project(project: DeployProject, options: CommonOptio
             username=project.username,
             env=GIT_ENVIRONMENT,
         )
-    normalize_static_site_permissions(project, options)
     updater = read_updater(project, options)
     if isinstance(project, WsgiSiteProject):
         runner.run([resolved_uv_executable(), "sync"], cwd=checkout_path, username=project.username)
         runner.run(["ln", "-sfn", ".venv", "venv"], cwd=checkout_path, username=project.username)
     if updater is not None:
         runner.run(list(updater), cwd=checkout_path, username=project.username)
+    # Last, so that it covers what the updater made.
+    normalize_static_site_permissions(project, options)
 
 
 def read_updater(project: SourceBackedProject, options: CommonOptions) -> tuple[str, ...] | None:
@@ -313,17 +316,66 @@ def purge_source_backed_project(
 
 
 def normalize_static_site_permissions(project: DeployProject, options: CommonOptions) -> None:
+    """Let Apache read the checkout, without its `.git` directories.
+
+    The site user decides what the paths lead to, so only that user's rights are used. Files of
+    others stay as they are. A warning names those that Apache may be unable to read.
+    """
     if not isinstance(project, StaticSiteProject):
         return
-
     home_path = source_backed_home(project)
     if home_path is None:
         return
     checkout_path = home_path / project.project_dir
+    owned = ("-user", project.username)
 
-    runner = CommandRunner(options.execution)
-    runner.run(["chmod", "711", str(home_path)])
-    runner.run(["chmod", "-R", "a+rX", str(checkout_path)])
+    # (path, mode) of each directory on the way to the checkout.
+    way = [(home_path, "711")]
+    way += [(path, "a+x") for path in reversed(checkout_path.parents) if home_path in path.parents]
+    for path, mode in way:
+        _change_modes(
+            project, options, path,
+            "-maxdepth", "0", "(",
+            *owned, "-exec", "chmod", mode, "{}", "+",
+            "-o", "!", "-perm", "-001", "-print0",
+            ")",
+        )  # fmt: skip
+    _change_modes(
+        project, options, checkout_path,
+        "-name", ".git", "-prune",
+        # One by one, because `find` enters a directory right after this.
+        "-o", "-type", "d", *owned, "!", "-perm", "-555",
+        "!", "-exec", "chmod", "a+rX", "{}", ";", "-print0",
+        "-o", "-type", "f", *owned, "-exec", "chmod", "a+rX", "{}", "+",
+        "-o", "!", *owned,
+        "(", "-type", "d", "!", "-perm", "-005", "-o", "-type", "f", "!", "-perm", "-004", ")",
+        "-print0", "-prune",
+    )  # fmt: skip
+
+
+def _change_modes(
+    project: StaticSiteProject, options: CommonOptions, path: Path, *expression: str
+) -> None:
+    """Run `find` as the site user and warn about the paths it prints."""
+    result = CommandRunner(options.execution).run(
+        # GNU find fails if it cannot return to the directory it was started in, like /root.
+        ["env", "--chdir=/", "find", "-H", str(path), *expression],
+        username=project.username,
+        capture=True,
+    )
+    unchanged = [name for name in (result.stdout or "").split("\0") if name]
+    for name in unchanged[:MAX_PATHS_SHOWN]:
+        # The site chooses the names, which must not control the terminal.
+        print(
+            f"warning: {project.username} cannot open {name!r} to everybody, because it belongs "
+            "to another user or is protected; Apache may be unable to read it",
+            file=sys.stderr,
+        )
+    if len(unchanged) > MAX_PATHS_SHOWN:
+        print(
+            f"warning: the same is true for {len(unchanged) - MAX_PATHS_SHOWN} more paths",
+            file=sys.stderr,
+        )
 
 
 def _forced_warnings(result, force: bool) -> list[str]:
