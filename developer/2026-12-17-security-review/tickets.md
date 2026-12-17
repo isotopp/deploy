@@ -2,7 +2,7 @@
 
 Status: **approved** as a whole set on 2026-12-17; T-18
 retired, T-15 extended, T-22 and T-23 added to the first release, and
-T-24 added to the second by the operator the same day. Derived from the approved
+T-24 and T-25 added to the second by the operator the same day. Derived from the approved
 [user stories](user-stories.md) and the [security review](security-review.md).
 
 - Integration branch: `claude/security-review-deploy-helper-5f461f`
@@ -33,6 +33,7 @@ flowchart TB
   T22["T-22: Refuse system accounts in adopt"]
   T23["T-23: Store full paths of local sources"]
   T24["T-24: Refuse dotfiles everywhere"]
+  T25["T-25: Wait for the certificate"]
   T01 --> T02
   T01 --> T03
   T01 --> T04
@@ -73,13 +74,15 @@ flowchart TB
   T02 --> T24
   T08 --> T24
   T24 --> T21
+  T15 --> T25
+  T25 --> T21
 
   classDef done fill:#2da44e,stroke:#116329,color:#ffffff,stroke-width:1px
   classDef inflight fill:#f5b942,stroke:#7d4e00,color:#000000,stroke-width:4px
   classDef todo fill:#cf222e,stroke:#82071e,color:#ffffff,stroke-width:2px,stroke-dasharray:6 4
   class T01,T02,T03,T04,T05,T06,T07,T08,T09,T10,T11,T12,T13,T14,T16,T17,T19,T20,T22,T23,T24 done
   class T15 inflight
-  class T21 todo
+  class T21,T25 todo
 ```
 
 🟢 done · 🔶 in flight · 🟥 not done
@@ -105,10 +108,11 @@ flowchart TB
 | 🟢 [T-17: Restrict the server status page](#t-17) | [T-02](#t-02) | `55da19c` |
 | 🟢 [T-19: Confine Go services](#t-19) | [T-01](#t-01), [T-12](#t-12) | `1505fcd` |
 | 🟢 [T-20: Explain errors plainly](#t-20) | none | `52fcda7` |
-| 🟥 [T-21: Write the safety guide and finish the docs](#t-21) | [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20), [T-24](#t-24) | |
+| 🟥 [T-21: Write the safety guide and finish the docs](#t-21) | [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20), [T-24](#t-24), [T-25](#t-25) | |
 | 🟢 [T-22: Refuse system accounts in adopt](#t-22) | [T-07](#t-07) | `b074023` |
 | 🟢 [T-23: Store full paths of local sources](#t-23) | [T-03](#t-03), [T-05](#t-05) | `88e8e77` |
 | 🟢 [T-24: Refuse dotfiles everywhere](#t-24) | [T-02](#t-02), [T-08](#t-08) | `2f23818` |
+| 🟥 [T-25: Wait for the certificate](#t-25) | [T-15](#t-15) | |
 
 ## Shared requirements
 
@@ -130,7 +134,7 @@ after another:
 - `source_backed.py`, update handling: T-03, T-04, T-22, T-23, T-13
 - `apache_bootstrap.py`: T-02, T-16, T-24, T-17; T-15 also touches its file writes
 - `cli.py`, import and export: T-07, T-10, T-14, T-20
-- `command_handlers.py`, create and delete: T-11, T-12, T-13, T-15
+- `command_handlers.py`, create and delete: T-11, T-12, T-13, T-15, T-25
 
 Safe to start together: T-01, T-05 and T-06. The first release (T-01 to T-09,
 T-22 and T-23) comes before the rest.
@@ -444,7 +448,7 @@ A beginner sees what is wrong and what to do.
 
 ### T-21: Write the safety guide and finish the docs
 
-Stories: US-09. Prerequisites: [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20), [T-24](#t-24).
+Stories: US-09. Prerequisites: [T-09](#t-09), [T-10](#t-10), [T-11](#t-11), [T-12](#t-12), [T-13](#t-13), [T-14](#t-14), [T-15](#t-15), [T-16](#t-16), [T-17](#t-17), [T-19](#t-19), [T-20](#t-20), [T-24](#t-24), [T-25](#t-25).
 
 The documentation teaches the safe way and matches the tool.
 
@@ -498,6 +502,27 @@ No site publishes a dotfile unless the operator asks for it.
 - A link with a normal name to a dotfile of the same owner is still served. The documentation says so.
 
 **Evidence:** `linux` requests to real Apache for each site type, including a custom site without `Use ServeFiles`, the option, and older macros.
+
+<a id="t-25"></a>
+
+### T-25: Wait for the certificate
+
+Stories: none. The operator asked for it after the
+[diagnosis](../2026-12-17-double-restart/diagnosis.md). Prerequisites: [T-15](#t-15).
+
+A new site has its certificate when `deploy` says that it is ready.
+
+- If the active certificate has all names, Apache restarts once. A certificate that is already waiting gets active with that restart.
+- Otherwise Apache restarts once. `deploy` then waits until the new certificate has all names and is complete, for up to 90 seconds, and reloads Apache once. This replaces the second restart and the pause of five seconds.
+- `deploy` says what it waits for. It stops early if Apache reports an error from the certificate authority, such as a missing DNS entry, and shows the error.
+- After the reload, `deploy` checks that Apache serves the new certificate for the site.
+- A certificate that does not arrive is a warning, not an error, and causes no rollback: the site works as soon as the certificate does. The warning has the next step, also in the JSON output.
+- If `deploy` cannot read the state of the certificate, it does what it did before: pause and second restart.
+- Without certificates from Apache, for example in a test environment, nobody waits.
+- Many commands one after another do not leave Apache stopped by systemd's limit of five starts in ten seconds.
+- Ctrl-C while waiting leaves Apache running with the new configuration, and says what to do.
+
+**Evidence:** Tests with real Apache and the test certificate authority of the diagnosis: fast, slow and refusing, with one and several new sites in a row, and a removed site. A check with systemd for the start limit. The documentation says what cannot be tested without Let's Encrypt.
 
 ## Notes
 
