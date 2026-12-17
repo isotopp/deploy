@@ -538,7 +538,8 @@ Stories: none. The operator asked for it. Prerequisites: [T-15](#t-15),
 An operator sees at a glance what a new version changes.
 
 - `CHANGELOG.md` in the top directory summarizes what 1.1.0 changed since 1.0.5, and what 2.0.0 changes since 1.1.0, newest version first.
-- It names the security problems that each version fixes, what operators must do, and changes that can break scripts.
+- Each version starts with its incompatible changes, clearly marked.
+- It names the security problems that each version fixes, and what operators must do.
 - It is short and links to the [upgrade guide](../../docs/06-upgrading-from-1.0.5.md) for the steps instead of repeating them.
 - `README.md` links to it.
 
