@@ -231,6 +231,27 @@ def test_planted_programs_never_run_as_root(deploy_cli, blog) -> None:
         Path("/home/blog.tgz").unlink(missing_ok=True)
 
 
+def test_a_relative_source_stays_the_same_repository(deploy_cli, source_repository) -> None:
+    source = source_repository({"index.html": "one\n"})
+    other = Path("/home/elsewhere") / source.path.name
+    run("git", "init", "--quiet", other)
+    created = deploy_cli(
+        "create", "static", "blog",
+        "--hostname", "blog.example.invalid",
+        "--source-type", "local_git",
+        "--source", source.path.name,
+        "--username", "blog",
+        cwd=str(source.path.parent),
+    )  # fmt: skip
+    assert created.returncode == 0, created.stderr
+    source.commit({"index.html": "two\n"})
+
+    updated = deploy_cli("update", "blog", cwd=str(other.parent))
+
+    assert updated.returncode == 0, updated.stderr
+    assert (CHECKOUT / "index.html").read_text(encoding="utf-8") == "two\n"
+
+
 def test_update_follows_rewritten_history(deploy_cli, blog) -> None:
     blog.commit({"index.html": "mistake\n"})
     assert deploy_cli("update", "blog").returncode == 0

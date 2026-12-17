@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,7 +11,7 @@ from .apache_state import write_apache_state, write_tls_state_excluding
 from .command_common import CommonOptions, prepare_project_for_adopt, prepare_project_for_create
 from .errors import ProjectNotFoundError, ProjectValidationError
 from .fs import FileSystem
-from .gitops import build_update_plan
+from .gitops import build_update_plan, local_git_source
 from .models import CustomProject, DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
 from .output import dump_json
 from .project_store import ProjectStore
@@ -557,6 +558,20 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
     return 0
 
 
+def _warn_about_short_source_path(
+    project: StaticSiteProject | WsgiSiteProject | GoSiteProject, store: ProjectStore
+) -> None:
+    """Up to 1.0.5, records kept a local source as typed."""
+    if project.source_type != "local_git" or project.source.startswith("/"):
+        return
+    print(
+        f"warning: the source of project {project.name} is {project.source!r}, which depends on "
+        f"how you run deploy. This update uses {local_git_source(project)}. If that is right, "
+        f"write it as \"source\" into {store.project_dir / project.name}.",
+        file=sys.stderr,
+    )
+
+
 def update_project(name: str, options: CommonOptions) -> int:
     reporter = options.execution.reporter
     store = ProjectStore(options.project_dir, context=options.execution)
@@ -566,6 +581,7 @@ def update_project(name: str, options: CommonOptions) -> int:
     source_backed = isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject))
     if source_backed:
         bundle = bundle_path_for(project)
+        _warn_about_short_source_path(project, store)
     with reporter.step("build update plan") if reporter else _noop_context():
         plan = build_update_plan(project, bundle=bundle)
     if source_backed:
