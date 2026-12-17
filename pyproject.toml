@@ -27,6 +27,9 @@ packages = ["src/deploy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Show why tests are skipped.
+addopts = ["-rs", "--strict-markers"]
+markers = ["linux: changes the system; runs only in the container from tests/linux/run.sh"]
 
 [tool.ruff]
 line-length = 100
