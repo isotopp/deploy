@@ -61,7 +61,7 @@ def render_go_site_service(project: GoSiteProject) -> str:
             f'the record of project {project.name} has no "home", which its service needs'
         )
     home = Path(project.home)
-    checkout_path = home / project.project_dir
+    checkout_path = project.checkout
     _refuse_unsafe_value("project", project.name)
     binary = _unit_word("binary_name", f"{checkout_path}/{go_site_binary_name(project)}")
     username = _unit_value("username", project.username)
@@ -120,7 +120,7 @@ def render_go_site_service_1_0_5(project: GoSiteProject) -> str | None:
     """What every version up to 1.0.5 wrote for this record. Never change this text."""
     if project.home is None:
         return None
-    checkout_path = Path(project.home) / project.project_dir
+    checkout_path = project.checkout
     binary_path = checkout_path / go_site_binary_name(project)
     return (
         "[Unit]\n"

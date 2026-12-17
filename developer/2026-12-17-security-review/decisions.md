@@ -16,3 +16,5 @@ single ticket are in its [report](reports/).
 | D-06 | The final review started before T-25 and T-21 were merged. What they add is reviewed afterwards. | It saves time, and its findings can be fixed while T-25 runs. | |
 | D-07 | A third reviewer looks for security problems, besides standards and spec. | This is a security epic. | |
 | D-08 | The findings are fixed in 2.0.0 as T-27 and T-28. SP-01, SP-02 and SE-02 go to T-25, which changes the same code. | Fixing findings is part of the approved workflow. They complete criteria of approved tickets and add no features. | |
+| D-09 | T-25: the lock stays while `deploy` waits for the certificate, and a certificate that does not come is a warning with exit status 0. | Another restart can make mod_md lose its order. The site itself is set up and stays. | |
+| D-10 | T-28 fixes the findings about code quality except ST-11 and the rest of ST-13. | These two only move code. | |

@@ -627,6 +627,119 @@ def test_previews_tell_nobody(server, mailbox, tmp_path) -> None:
     )
 
 
+# Several notices ---------------------------------------------------------------------------
+
+
+def custom_site(deploy_cli, name: str) -> Path:
+    """Create a custom site, and return its stored fragment."""
+    fragment = write(Path("/root/bad.conf"), VHOST.format(line="").replace("bad.", f"{name}."))
+    succeed(
+        deploy_cli("create", "custom", name, "--hostname", f"{name}.example.net",
+                   "--config-file", str(fragment))
+    )  # fmt: skip
+    return PROJECTS / f"{name}.conf"
+
+
+def break_site(deploy_cli, fragment: Path) -> str:
+    """Make a mistake in a stored fragment, let deploy find it, and return the good text."""
+    good = fragment.read_text("utf-8")
+    fragment.write_text(good.replace("    \n", "    Typo on\n"), encoding="utf-8")
+    assert deploy_cli("restart", fragment.stem).returncode == 1
+    return good
+
+
+def noticed(deploy_cli) -> list[str]:
+    """Return the first line of each notice that a command repeats, also as the motd shows it."""
+    headlines = [
+        line for line in succeed(deploy_cli("show", "good")).stderr.splitlines()
+        if line.startswith("ACTION NEEDED")
+    ]  # fmt: skip
+    motd = MOTD.read_text("utf-8").splitlines() if MOTD.exists() else []
+    assert [line for line in motd if line.startswith("ACTION NEEDED")] == headlines
+    return headlines
+
+
+def test_a_notice_stays_until_its_own_problem_is_solved(server, mailbox) -> None:
+    one, two = custom_site(server, "one"), custom_site(server, "two")
+    good_one = break_site(server, one)
+    good_two = break_site(server, two)
+    both = [
+        f"ACTION NEEDED for site {name}. The other sites are online." for name in ("one", "two")
+    ]
+    assert noticed(server) == both
+    assert len(mailbox.mails()) == 2
+
+    # A command that fails shows its own notice once, and still repeats the other.
+    result = server("restart", "two")
+    assert result.returncode == 1 and result.stderr.count("ACTION NEEDED") == 2
+    assert len(mailbox.mails()) == 2
+
+    # This says nothing about the mistakes in the other fragments.
+    succeed(server("restart", "good"))
+    assert noticed(server) == both
+
+    write(two, good_two)
+    succeed(server("restart", "two"))
+    assert noticed(server) == both[:1]
+    assert "until a deploy command for site one has restarted" in server("show", "good").stderr
+
+    write(one, good_one)
+    succeed(server("restart", "one"))
+    assert noticed(server) == [] and not MOTD.exists()
+
+
+def test_deleting_the_site_solves_its_problem(server) -> None:
+    break_site(server, custom_site(server, "one"))
+    succeed(server("delete", "one"))
+    assert noticed(server) == []
+
+
+def test_a_notice_about_all_sites_goes_when_apache_starts(running_server) -> None:
+    one = custom_site(running_server, "one")
+    write(BROKEN, OVERLAP)
+    assert running_server("restart", "good").returncode == 1
+    BROKEN.unlink()
+    good_one = break_site(running_server, one)
+    assert len(noticed(running_server)) == 2
+    assert all("ALL SITES ON THIS SERVER ARE DOWN" in line for line in noticed(running_server))
+    assert "systemctl start httpd.service" in MOTD.read_text("utf-8")
+
+    succeed(running_server("restart", "good"))
+
+    assert noticed(running_server) == [
+        "ACTION NEEDED for site one. The other sites are online."
+    ]
+    assert "systemctl start" not in MOTD.read_text("utf-8")
+    write(one, good_one)
+    succeed(running_server("restart", "one"))
+    assert noticed(running_server) == []
+
+
+def test_a_rollback_that_starts_apache_also_shows_that_it_runs(running_server) -> None:
+    write(BROKEN, OVERLAP)
+    assert running_server("restart", "good").returncode == 1
+    BROKEN.unlink()
+    assert create_bad(running_server, OVERLAP).returncode == 1
+    assert noticed(running_server) == ["ACTION NEEDED for site bad. The other sites are online."]
+
+
+def test_a_problem_of_bootstrap_stays_until_bootstrap_works(server) -> None:
+    """Somebody has added a macro to a file that bootstrap-apache replaces."""
+    old = MACROS.read_text("utf-8")
+    write(MACROS, old + "<Macro Mine>\n</Macro>\n")
+    by_hand = write(SITES / "by-hand.conf", "Use Mine\n")
+    assert server("bootstrap-apache").returncode == 1
+    shared = ["ACTION NEEDED for the shared Apache configuration. The sites are online."]
+
+    succeed(server("restart", "good"))
+    assert noticed(server) == shared
+    assert "until 'deploy bootstrap-apache' has succeeded" in server("show", "good").stderr
+
+    by_hand.unlink()
+    succeed(server("bootstrap-apache"))
+    assert noticed(server) == []
+
+
 # Interruptions -----------------------------------------------------------------------------
 
 

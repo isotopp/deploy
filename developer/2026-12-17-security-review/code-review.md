@@ -7,20 +7,20 @@ T-15 (`fa5ae41`). T-25 and T-21 are reviewed when they are merged.
 
 | # | Finding | Kind | Resolution |
 |---|---|---|---|
-| ST-01 | `ty check` fails with 7 errors in the laboratory of the double restart. | Violation | open: part of T-25 |
+| ST-01 | `ty check` fails with 7 errors in the laboratory of the double restart. | Violation | fixed in T-25, which removed the laboratory |
 | ST-02 | `AGENTS.md` does not list `Define allow-dotfiles-<hostname>` and `Define refuse-dotfiles-<hostname>`. | Violation | open: part of T-21 |
-| ST-03 | Nothing calls `existing_ssldomain_hostnames`, `merge_hostnames`, `write_tls_state` and `project_type_to_command_name`, or reads `CommonOptions.verbose`. All are older than the epic. | Dead code | open |
-| ST-04 | `ApacheService.is_running()` returns `"up"`, `"down"` or `"unknown"`, so it is always true as a condition. `Incident.sites` has the same value but describes Apache. | Judgement | open |
-| ST-05 | The output of results, text and JSON, is written out in each command. | Judgement | open |
-| ST-06 | `reporter.step(...) if reporter else _noop_context()` appears about 80 times, with three copies of `_noop_context`. | Judgement | open |
-| ST-07 | The three types with a checkout have no common type. About 18 `isinstance` checks list them. | Judgement | open |
-| ST-08 | Small duplicates: forced warnings, the name of a Go binary, opening untrusted files, ignoring Ctrl-C. | Judgement | open |
-| ST-09 | `apache_change.py` looks for `"delete "` in a command text, and `adopt` is made from `create` by replacing a word. | Judgement | open |
-| ST-10 | `clashes.py` uses tuples of three values where a small type would say more. | Judgement | open |
-| ST-11 | `show`, `export` and `import` are in `cli.py`, the other commands in `command_handlers.py`. | Judgement | open |
-| ST-12 | `run_bootstrap` gets `mode_ip_only` and `look_up_ip`, and one follows from the other. | Judgement | open |
-| ST-13 | `delete_project` has about 130 lines. | Judgement | open |
-| ST-14 | `CommandRunner.note` uses plain `print`, so a lost terminal can stop a command halfway. | Judgement | open |
+| ST-03 | Nothing calls `existing_ssldomain_hostnames`, `merge_hostnames`, `write_tls_state` and `project_type_to_command_name`, or reads `CommonOptions.verbose`. All are older than the epic. | Dead code | open: T-28 |
+| ST-04 | `ApacheService.is_running()` returns `"up"`, `"down"` or `"unknown"`, so it is always true as a condition. `Incident.sites` has the same value but describes Apache. | Judgement | open: T-28 |
+| ST-05 | The output of results, text and JSON, is written out in each command. | Judgement | open: T-28 |
+| ST-06 | `reporter.step(...) if reporter else _noop_context()` appears about 80 times, with three copies of `_noop_context`. | Judgement | open: T-28 |
+| ST-07 | The three types with a checkout have no common type. About 18 `isinstance` checks list them. | Judgement | open: T-28 |
+| ST-08 | Small duplicates: forced warnings, the name of a Go binary, opening untrusted files, ignoring Ctrl-C. | Judgement | open: T-28 |
+| ST-09 | `apache_change.py` looks for `"delete "` in a command text, and `adopt` is made from `create` by replacing a word. | Judgement | open: T-28 |
+| ST-10 | `clashes.py` uses tuples of three values where a small type would say more. | Judgement | open: T-28 |
+| ST-11 | `show`, `export` and `import` are in `cli.py`, the other commands in `command_handlers.py`. | Judgement | declined: only moves code, and makes the history harder to read |
+| ST-12 | `run_bootstrap` gets `mode_ip_only` and `look_up_ip`, and one follows from the other. | Judgement | open: T-28 |
+| ST-13 | `delete_project` has about 130 lines. | Judgement | partly fixed in T-25, which split it. The rest stays: the order of its steps matters and is easier to check in one place |
+| ST-14 | `CommandRunner.note` uses plain `print`, so a lost terminal can stop a command halfway. | Judgement | open: T-28 |
 
 ## Spec
 
@@ -28,9 +28,9 @@ No criterion is missing entirely. Checked without findings: T-01 to T-12, T-14, 
 
 | # | Severity | Ticket | Finding | Resolution |
 |---|---|---|---|---|
-| SP-01 | High | T-15 | Ctrl-C while Apache restarts for a successful `create` ends with advice to remove the new account. Following it deletes a live site without a backup. | open: with T-25 |
-| SP-02 | Medium | T-13, T-15 | An interrupted `delete` does not say that the site is offline and how to bring it back. | open: with T-25 |
-| SP-03 | Low | T-15 | A second problem replaces the notice of the first one, which is then no longer repeated. | open |
+| SP-01 | High | T-15 | Ctrl-C while Apache restarts for a successful `create` ends with advice to remove the new account. Following it deletes a live site without a backup. | fixed in T-25 |
+| SP-02 | Medium | T-13, T-15 | An interrupted `delete` does not say that the site is offline and how to bring it back. | fixed in T-25 |
+| SP-03 | Low | T-15 | A second problem replaces the notice of the first one, which is then no longer repeated. | open: T-28 |
 | SP-04 | Medium | T-17 | `--ip` and `--additional-ip` fail on a server that never used `bootstrap-apache --all`, because `httpd.conf` has no line to replace. docs/01 says that they work. | fixed in T-27 |
 
 Not asked for, and kept, because the reports explain them and they do no harm: more limits for
@@ -45,7 +45,7 @@ root in the test container.
 | # | Severity | Finding | Resolution |
 |---|---|---|---|
 | SE-01 | High, proven | A site replaces its checkout with a symbolic link. `delete` then saves the target too, and prints `rm -rf` for it, not quoted. So the operator can delete other data or run a command of the site as root. A link to `/`, or one that leads nowhere, keeps the account. | fixed in T-27 |
-| SE-02 | High, proven | The same as SP-01. A second `create` of the same site, started at the same time, gives the same wrong advice. | open: with T-25 |
+| SE-02 | High, proven | The same as SP-01. A second `create` of the same site, started at the same time, gives the same wrong advice. | fixed in T-25 |
 | SE-03 | Medium, proven | Commands read and check before they take the lock, and `delete` gives it back early. Two `create` at once can use the same host name. `restart` during `delete` brings the site back while it is removed. | open: T-28 |
 | SE-04 | Medium, proven | A checkout replaced with a symbolic link publishes files of others that Apache can read. Inside the checkout, such links are refused. | fixed in T-27 |
 | SE-05 | Low | `bootstrap-apache --all` names a directory for old logs that nothing creates, which probably stops log rotation. | fixed in T-27 |

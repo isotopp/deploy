@@ -181,7 +181,7 @@ If Apache refuses a change or does not start, `error` also has an object `apache
 | `backup` | `delete` could not save the data of a site, so it kept the account and its files. |
 | `apache_config` | Apache refuses the configuration. The files are as before, and Apache was [left alone](03-site-lifecycle.md#if-apache-refuses-a-change). |
 | `apache_start` | Apache did not start after the change. The files are as before. Or it stopped later, while `deploy` waited for the certificate. Then the change stays. `apache_running` says whether Apache runs again. |
-| `apache_busy` | Another `deploy` command did not finish its change of Apache for five minutes. |
+| `apache_busy` | Another `deploy` command was [at work](03-site-lifecycle.md#two-commands-at-once) for more than 30 minutes. This one has changed nothing. |
 | `source_repository` | The local Git tree cannot be used. |
 | `site_file` | A file in the site's checkout cannot be used, such as `pyproject.toml`. |
 | `settings` | `/etc/deploy/config.json` is missing a value or damaged. |
