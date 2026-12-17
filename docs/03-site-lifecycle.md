@@ -209,6 +209,11 @@ The site's user needs no access to it:
   read it. It is in a private directory below `/var/tmp` and is removed afterwards.
 - The checkout follows the branch that was checked out in the source at `create`.
 
+`create` and `adopt` store the full path of the source, so `update` works from any
+directory. `import` needs the full path in its file. If `update` warns that an older
+record has a short path such as `../mysite`, write the full path into `source` in
+`/etc/projects/<name>`.
+
 The source needs at least one commit, a checked-out branch for `create`, and its full
 history. Commit your changes, because `deploy` publishes only what is committed.
 

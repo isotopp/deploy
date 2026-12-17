@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from deploy.cli import main
-from deploy.errors import ProjectValidationError
+from deploy.errors import ImportPreflightError, ProjectValidationError
 
 DOCS = sorted((Path(__file__).parents[1] / "docs").glob("*.md"))
 NAME_COMMANDS = ("show", "export", "import", "delete", "restart", "start", "stop", "update", "logs")
@@ -271,6 +271,55 @@ def test_accepts_local_sources_relative_to_the_current_directory(host, source) -
     assert options[:2] == ["git", "clone"]
     assert (end_of_options, checkout) == ("--", "/home/demo/checkout")
     assert bundle.endswith("/source.bundle")
+
+
+@pytest.mark.parametrize("command", ["create", "adopt"])
+@pytest.mark.parametrize("kind", ["static", "wsgi", "go"])
+@pytest.mark.parametrize(
+    ("source", "stored"),
+    [("../tree", "{root}/tree"), ("tree", "{root}/cwd/tree"), ("~/tree", "{root}/home/tree"),
+     ("/srv/git/x", "/srv/git/x")],
+)
+def test_stores_the_full_path_of_a_local_source(
+    host, monkeypatch, command, kind, source, stored
+) -> None:
+    monkeypatch.setenv("HOME", str(host.root / "home"))
+    argv = site(kind, command=command, source_type="local_git", source=source)
+    assert host.run(*argv) == 0
+    record = json.loads(host.staged(host.projects / "demo").read_text(encoding="utf-8"))
+    assert record["source"] == stored.format(root=host.root.resolve())
+
+
+def local_record(source: str) -> dict[str, object]:
+    return {
+        "type": "static_site", "project": "demo", "hostname": "demo.example.net",
+        "source_type": "local_git", "source": source, "username": "demo",
+        "home": "/home/demo", "project_dir": "checkout",
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize("source", ["../tree", "tree", "~/tree"])
+def test_import_refuses_a_local_source_without_a_full_path(host, source) -> None:
+    Path("demo").write_text(json.dumps(local_record(source)), encoding="utf-8")
+    before = host.files()
+    for mode in (None, ("--dry-run",)):
+        with pytest.raises(ImportPreflightError, match="full path"):
+            host.run("import", "demo", mode=mode)
+    assert host.files() == before
+
+
+@pytest.mark.parametrize(("source", "warns"), [("../tree", True), ("/srv/tree", False)])
+def test_update_warns_about_an_older_record_without_a_full_path(
+    host, capsys, source, warns
+) -> None:
+    host.record("demo", **local_record(source))
+    assert host.run("--json", "update", "demo") == 0
+    output = capsys.readouterr()
+    json.loads(output.out)
+    assert ("warning: " in output.err) == warns
+    if warns:
+        assert str(host.root.resolve() / "tree") in output.err
+        assert str(host.projects / "demo") in output.err
 
 
 @pytest.mark.parametrize("port", ["0", "-1", "65536"])

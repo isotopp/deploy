@@ -4,6 +4,7 @@ import pwd
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .gitops import local_git_source
 from .models import DeployProject, GoSiteProject, StaticSiteProject, WsgiSiteProject
 from .runtime import ExecutionContext
 
@@ -28,11 +29,13 @@ def default_home(username: str) -> str:
 
 
 def prepare_project_for_create(project: DeployProject) -> DeployProject:
-    if (
-        isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject))
-        and project.home is None
-    ):
-        return replace(project, home=default_home(project.username))
+    if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
+        return project
+    if project.home is None:
+        project = replace(project, home=default_home(project.username))
+    if project.source_type == "local_git":
+        # Later commands may run in another directory, where a short path means another tree.
+        project = replace(project, source=str(local_git_source(project)))
     return project
 
 

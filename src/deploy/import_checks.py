@@ -59,6 +59,12 @@ def check_imported_project(
     """Return the project to store, with its home and ownership flags settled, and warnings."""
     if not isinstance(project, (StaticSiteProject, WsgiSiteProject, GoSiteProject)):
         return project, []
+    if project.source_type == "local_git" and not project.source.startswith("/"):
+        raise ImportPreflightError(
+            f"project {project.name}: source {project.source!r} is not a full path, so it is "
+            "unclear which Git tree it means. Write the full path, which starts with '/', "
+            "into the import file."
+        )
     live = options.execution.mode is RunMode.LIVE
     _refuse_system_account(project.username, live=live)
     # An absolute project_dir is valid only without a home, so this also refuses that.

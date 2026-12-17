@@ -422,7 +422,7 @@ def ensure_update_safe(project: DeployProject, options: CommonOptions) -> None:
 
     expected_source = project.source
     if project.source_type == "local_git":
-        expected_source = str(Path(project.source).expanduser())
+        expected_source = str(local_git_source(project))
     if configured_origin != expected_source:
         raise UpdatePreflightError(
             f"adopted checkout origin {configured_origin!r} does not match "
