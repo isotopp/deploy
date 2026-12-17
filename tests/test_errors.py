@@ -44,6 +44,7 @@ class Host:
         for directory in (self.projects, self.programs, self.work, root / "sites"):
             directory.mkdir()
         self.program("systemctl", "echo systemctl speaks")
+        self.program("apachectl", "echo Syntax OK >&2")
 
     @property
     def paths(self) -> tuple[str, ...]:
@@ -96,19 +97,12 @@ def assert_explained(result: subprocess.CompletedProcess[str], *parts: str) -> N
 
 
 def assert_fails(
-    host: Host, *argv: str, parts: tuple[str, ...], type: str, leftover: Path | None = None,
-    **options,
+    host: Host, *argv: str, parts: tuple[str, ...], type: str, **options,
 ) -> None:  # fmt: skip
-    """Check the text, the JSON document and --verbose of one failing command.
-
-    `leftover` is a record that each failed `create` leaves and that would stop the next one.
-    """
+    """Check the text, the JSON document and --verbose of one failing command."""
 
     def run(*flags: str) -> subprocess.CompletedProcess[str]:
-        result = host.run(*flags, *argv, **options)
-        if leftover is not None:
-            leftover.unlink()
-        return result
+        return host.run(*flags, *argv, **options)
 
     plain = run()
     assert_explained(plain, *parts)
@@ -173,7 +167,7 @@ def test_sr21_a_missing_file(host) -> None:
         host, "create", "custom", "wiki", "--hostname", "wiki.example.net",
         "--config-file", "nosuch.conf", parts=("nosuch.conf", "does not exist"), type="file",
     )  # fmt: skip
-    assert host.files().keys() == {host.programs / "systemctl"}
+    assert host.files().keys() == {host.programs / "systemctl", host.programs / "apachectl"}
 
 
 @pytest.mark.parametrize("command", ["show", "export"])
@@ -232,7 +226,6 @@ def test_sr21_a_file_in_place_of_a_directory(host) -> None:
     paths = (*host.paths, "--apache-sites-dir", str(host.programs / "systemctl"))
     assert_fails(
         host, *CREATE_PROXY, parts=(str(host.programs / "systemctl"),), type="file", paths=paths,
-        leftover=host.projects / "wiki",
     )  # fmt: skip
 
 
@@ -243,9 +236,10 @@ def test_sr21_a_write_that_fails_names_the_file(host) -> None:
         resource.setrlimit(resource.RLIMIT_FSIZE, (16, 16))
 
     assert_fails(
-        host, *CREATE_PROXY, parts=(str(host.projects / "wiki"), "not undone"), type="file",
-        preexec_fn=no_large_files, leftover=host.projects / "wiki",
+        host, *CREATE_PROXY, parts=(str(host.projects / "wiki"), "back as they were"),
+        type="file", preexec_fn=no_large_files,
     )  # fmt: skip
+    assert not (host.projects / "wiki").exists()
 
 
 def test_sr21_a_current_directory_that_is_gone(host) -> None:
@@ -275,8 +269,8 @@ def test_sr21_a_program_that_is_missing(host) -> None:
     if Path("/usr/bin/systemctl").exists():
         pytest.skip("this machine has systemctl")
     assert_fails(
-        host, "restart", "site", parts=("systemctl", "was not found", "not undone"),
-        type="missing_program",
+        host, "restart", "site", parts=("systemctl", "was not found", "ACTION NEEDED"),
+        type="apache_start",
     )  # fmt: skip
 
 
@@ -285,8 +279,8 @@ def test_sr21_a_program_that_fails(host) -> None:
     host.program("systemctl", "echo 'the reason' >&2; exit 5")
     assert_fails(
         host, "restart", "site",
-        parts=("exit code 5: systemctl kill", "own messages", "not undone"),
-        type="command_execution",
+        parts=("could not restart Apache", "the reason", "ACTION NEEDED"),
+        type="apache_start",
     )  # fmt: skip
 
 
@@ -294,8 +288,8 @@ def test_sr21_a_program_reported_missing_by_a_shell(host) -> None:
     host.store(PROXY)
     host.program("systemctl", "exit 127")
     assert_fails(
-        host, "restart", "site", parts=("exit code 127", "a program was not found"),
-        type="missing_program",
+        host, "restart", "site", parts=("exit code 127", "ACTION NEEDED"),
+        type="apache_start",
     )  # fmt: skip
 
 
@@ -493,13 +487,13 @@ def test_sr21_a_bug_is_recognizable_and_short(host) -> None:
 @pytest.mark.parametrize("flags", [(), ("--json",)])
 def test_sr21_ctrl_c_ends_without_a_traceback(host, flags) -> None:
     host.store(PROXY)
-    host.program("systemctl", 'echo $$ > "$0.pid"; exec sleep 60')
+    host.program("apachectl", 'echo $$ > "$0.pid"; exec sleep 60')
     process = subprocess.Popen(
         [*DEPLOY, *host.paths, *flags, "restart", "site"],
         env=host.environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         start_new_session=True,
     )  # fmt: skip
-    started = host.programs / "systemctl.pid"
+    started = host.programs / "apachectl.pid"
     deadline = time.monotonic() + 20
     while not (started.exists() and started.read_text().endswith("\n")):
         assert time.monotonic() < deadline
@@ -509,7 +503,8 @@ def test_sr21_ctrl_c_ends_without_a_traceback(host, flags) -> None:
 
     assert process.returncode == 130
     assert "Traceback" not in stderr
-    assert "Ctrl-C" in stderr and "not undone" in stderr
+    assert "Ctrl-C" in stderr and "back as they were" in stderr
+    assert "not undone" not in stderr
     if flags:
         assert json.loads(stdout)["error"]["type"] == "interrupted"
 
@@ -560,5 +555,5 @@ def test_the_types_of_errors_do_not_change() -> None:
         "missing_program", "output_limit", "site_file", "file_content", "export",
         "create_preflight", "adopt_preflight", "service_unit", "update_preflight",
         "source_repository", "import_preflight", "root_required", "address_lookup",
-        "backup",
+        "backup", "apache_config", "apache_start", "apache_busy",
     }  # fmt: skip

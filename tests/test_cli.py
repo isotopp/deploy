@@ -350,6 +350,7 @@ def test_create_static_site_does_not_uv_sync(tmp_path, capsys) -> None:
     commands = cmdlog.replace(private[0], "PRIVATE").split("\n\n", 1)[1]
     as_keks = "sudo -u keks -- env GIT_TERMINAL_PROMPT=0 sh -lc"
     assert commands.startswith(
+        "apachectl configtest\n"
         "git -C /home/codex/site rev-parse --is-shallow-repository --symbolic-full-name HEAD\n"
         "useradd -m -c 'Website owner keks.home.koehntopp.de' keks\n"
         "mkdir -p /home/keks\n"
@@ -681,6 +682,7 @@ def test_restart_in_configtest_regenerates_tls_and_logs_commands(tmp_path, capsy
     restart_command = "systemctl restart httpd.service"
     assert cmdlog.count(kill_command) == 2
     assert cmdlog.count(restart_command) == 2
+    assert cmdlog.index("apachectl configtest") < cmdlog.index(kill_command)
     assert cmdlog.index(kill_command) < cmdlog.index(restart_command)
     assert cmdlog.rindex(kill_command) < cmdlog.rindex(restart_command)
     staged_tls = configtest_prefix / apache_tls_config.relative_to(apache_tls_config.anchor)

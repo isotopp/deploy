@@ -25,7 +25,7 @@ def write_apache_state(
     file_system = FileSystem(options.execution)
     site_config = render_site_config(project, fragment_content=store.load_fragment(project.name))
     project_file = store.save(project)
-    apache_site_file = file_system.write_text(
+    apache_site_file = file_system.replace_text(
         options.apache_sites_dir / site_config.filename,
         site_config.content,
     )
@@ -83,7 +83,7 @@ def write_tls_state_excluding(
         hostnames = [name for name in hostnames if name != removed_hostname]
         manual_hostnames = [name for name in manual_hostnames if name != removed_hostname]
     return (
-        file_system.write_text(
+        file_system.replace_text(
             options.apache_tls_config,
             render_ssldomain_config(hostnames, fqdn=options.machine_fqdn),
         ),

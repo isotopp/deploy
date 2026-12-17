@@ -26,7 +26,7 @@ NOT_EXECUTABLE = 126
 NOT_FOUND = 127
 # The Fedora packages of programs that a server may lack.
 PACKAGES = {
-    "git": "git", "go": "golang", "journalctl": "systemd", "sudo": "sudo",
+    "apachectl": "httpd", "git": "git", "go": "golang", "journalctl": "systemd", "sudo": "sudo",
     "systemctl": "systemd", "tar": "tar", "uv": "uv",
 }  # fmt: skip
 
@@ -46,6 +46,8 @@ class OutputLimit:
 
     size: int
     seconds: float
+    # Capture standard error as well, and keep Ctrl-C and a lost terminal away from the command.
+    whole: bool = False
 
 
 @dataclass
@@ -298,7 +300,13 @@ def _run_limited(
     deadline = time.monotonic() + limit.seconds
     output = bytearray()
     process = subprocess.Popen(
-        command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE
+        command,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT if limit.whole else None,
+        start_new_session=limit.whole,
     )
     assert process.stdout is not None
     try:

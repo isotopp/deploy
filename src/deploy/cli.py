@@ -8,10 +8,12 @@ import os
 import sys
 import tomllib
 from collections.abc import Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import NoReturn
 
 from .apache import render_site_config
+from .apache_change import ApacheChange
 from .apache_state import write_apache_state
 from .clashes import check_changed_site
 from .command_common import CommonOptions
@@ -20,7 +22,6 @@ from .command_handlers import (
     bootstrap_apache,
     create_project,
     delete_project,
-    restart_httpd,
     restart_project,
     update_project,
 )
@@ -46,13 +47,16 @@ from .models import (
     project_from_record,
     project_path,
 )
+from .notices import HEADLINE, NoticeBoard
 from .output import dump_json
 from .project_store import ProjectStore
 from .runtime import ExecutionContext, RunMode, VerboseReporter
 from .settings import DeploySettings
+from .signals import Interruption
 
 # Exit statuses, as shells report a program that such a signal ended.
 INTERRUPTED = 130
+SIGNALLED = 128
 CLOSED_PIPE = 141
 
 GLOBAL_OPTIONS = ("--json", "--verbose", "--dry-run", "--configtest")
@@ -678,22 +682,30 @@ def import_project(
                 return 1
     # Everything above only reads. Everything below writes or runs commands.
     import_store = ProjectStore(options.project_dir, context=options.execution)
-    with reporter.step("store imported fragment") if reporter else _noop_context():
-        fragment_file: Path | None = None
-        if fragment_content is not None:
-            fragment_file = import_store.save_fragment(name, fragment_content)
-        elif existing_project is not None:
-            import_store.delete_fragment(name)
-    with reporter.step("write apache state") if reporter else _noop_context():
-        written, warnings = write_apache_state(
-            imported_project,
-            options=options,
-            store=import_store,
-            previous=existing_project,
-        )
-        warnings = [*import_warnings, *clash_warnings, *warnings]
-    with reporter.step("restart httpd") if reporter else _noop_context():
-        restart_httpd(options)
+    with ApacheChange(
+        options,
+        f"import {name}",
+        name,
+        fragment=import_fragment_path if fragment_content is not None else None,
+    ) as change:
+        with reporter.step("store imported fragment") if reporter else _noop_context():
+            fragment_file: Path | None = None
+            if fragment_content is not None:
+                fragment_file = import_store.save_fragment(name, fragment_content)
+            elif existing_project is not None:
+                import_store.delete_fragment(name)
+        with reporter.step("write apache state") if reporter else _noop_context():
+            written, warnings = write_apache_state(
+                imported_project,
+                options=options,
+                store=import_store,
+                previous=existing_project,
+            )
+            warnings = [*import_warnings, *clash_warnings, *warnings]
+        with reporter.step("check apache config") if reporter else _noop_context():
+            change.check()
+        with reporter.step("restart httpd") if reporter else _noop_context():
+            change.restart()
     site_config = render_site_config(imported_project, fragment_content=fragment_content)
     if options.json_output:
         print(
@@ -873,6 +885,7 @@ def run(argv: Sequence[str] | None = None) -> int:
     mode: str | None = None
     changing = False
     status: int | None = None
+    report: ErrorReport | None = None
     if isinstance(sys.stdout, io.TextIOWrapper):
         # A character that the terminal cannot show must not stop a command halfway.
         sys.stdout.reconfigure(errors="backslashreplace")
@@ -882,6 +895,9 @@ def run(argv: Sequence[str] | None = None) -> int:
         mode = run_mode(args).value
         check_root(args)
         changing = changes_server(args)
+        if args.command == "logs":
+            # It runs until somebody stops it, so the end would be too late.
+            repeat_notice(None)
         status = run_command(args)
         sys.stdout.flush()
         return status
@@ -894,7 +910,7 @@ def run(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt as exc:
         report = describe_error(exc, changing=changing)
         print_error(report, json_output=json_output, mode=mode)
-        return INTERRUPTED
+        return SIGNALLED + exc.number if isinstance(exc, Interruption) else INTERRUPTED
     except BrokenPipeError as exc:
         # The reader of the output has gone, as after `| head -1`.
         if not changing:
@@ -909,7 +925,18 @@ def run(argv: Sequence[str] | None = None) -> int:
         print_error(report, exc if verbose else None, json_output=json_output, mode=mode)
         return 1
     finally:
+        repeat_notice(report)
         _drop_unwritable_output()
+
+
+def repeat_notice(report: ErrorReport | None) -> None:
+    """Show the notice of an earlier command, unless `report` has just shown one."""
+    if report is not None and any(note.startswith(HEADLINE) for note in report.notes):
+        return
+    notice = NoticeBoard().open_notice()
+    if notice is not None:
+        with suppress(OSError):
+            print(notice, file=sys.stderr, flush=True)
 
 
 def _drop_unwritable_output() -> None:

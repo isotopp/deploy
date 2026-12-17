@@ -164,10 +164,9 @@ This is the heavy bootstrap path.
 
 Behavior:
 
-- removes `/etc/httpd.bak` if it already exists
-- moves `/etc/httpd` to `/etc/httpd.bak`
-- recreates `/etc/httpd`
-- writes the managed baseline directly
+- copies `/etc/httpd` to `/etc/httpd.bak`, in place of an older copy
+- writes the managed baseline into `/etc/httpd`
+- puts everything back [if Apache refuses the new files](03-site-lifecycle.md#if-apache-refuses-a-change)
 - allows the status page only on the server itself. Add `--ip` or `--additional-ip` to
   [allow other computers](#status-page). Without `--ip`, it needs no outside service.
 

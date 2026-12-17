@@ -604,6 +604,22 @@ for a private key, `chmod 700` for the home of a person.
   download site, [turn them on](04-site-types.md#directory-listings), after step 2.
 - **Hidden files in hand-written sites answer 403**, from version 2.0.0 on. So do addresses
   such as `/.env` in `wsgi` and `go` sites. See [step 2](#go-sites).
+- **Apache's configuration is checked before Apache restarts**, from version 2.0.0 on. If it has a
+  mistake, the command changes nothing and fails, and the other sites stay online. Before, all
+  sites went down. The mistake can be old: Apache reads its files only when it starts. So check
+  once, before you use the new version:
+
+  ```sh
+  apachectl configtest
+  ```
+
+  If it does not print `Syntax OK`, correct the file that it names. Until then, most commands
+  refuse to work. See [If Apache Refuses A Change](03-site-lifecycle.md#if-apache-refuses-a-change).
+- **A notice that starts with `ACTION NEEDED`** comes back with every command and at each login
+  until a `deploy` command has restarted Apache. `deploy` keeps it in `/var/lib/deploy`.
+- **Files are replaced as a whole**, from version 2.0.0 on. If you made a file of Apache or a
+  project record a symbolic link, `deploy` puts a normal file in its place when it writes it. The
+  file that the link named stays, but `deploy` no longer changes it.
 - **The status page of Apache** is for the server itself, from version 2.0.0 on. Sites no
   longer show it, and `/server-info` is gone. See [step 2](#status-page).
 - **Symbolic links to files of another user answer 403**, for example to a shared
@@ -696,8 +712,16 @@ for a private key, `chmod 700` for the home of a person.
 - **`import` with a new host name** removes the old Apache file.
 - **`adopt`** fails for accounts outside the range `UID_MIN` to `UID_MAX` in
   `/etc/login.defs`. `--dry-run` and `--configtest` refuse only `root` and `apache`.
-- **`bootstrap-apache`** still does not check the configuration or restart Apache. A script
-  must do both, or the new rules have no effect. With the address already stored:
+- **A mistake in Apache's configuration** stops `create`, `adopt`, `import`, `restart`, `start`,
+  `delete` and `bootstrap-apache` with exit status 1, from version 2.0.0. With `--json`,
+  `error.apache` [has the details](02-testing-and-safe-generation.md#errors-for-scripts). Show
+  standard error to a person, also if the command succeeds: it may repeat a notice. A lost
+  connection now gives 129 and SIGTERM gives 143.
+- **`bootstrap-apache`** checks the configuration from version 2.0.0 on, and puts the old files back
+  if Apache refuses them. `--all` makes the copy `/etc/httpd.bak` as before, but replaces an older
+  copy only when Apache has accepted the new files. It still does not restart Apache. A script
+  must do this, or the new rules have no effect. This works with every version, with the address
+  already stored:
 
   ```sh
   deploy bootstrap-apache && apachectl configtest && systemctl restart httpd

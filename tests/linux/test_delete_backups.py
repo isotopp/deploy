@@ -257,7 +257,7 @@ def paste(output: str, *, works: bool = True) -> None:
         ["bash", "-i", "-c", f"umask 0; {commands}"],
         cwd="/tmp", capture_output=True, text=True, check=False,
     )  # fmt: skip
-    assert (result.returncode == 0) == works, result.stderr
+    assert (result.returncode == 0) == works, result.stdout + result.stderr
 
 
 @pytest.fixture

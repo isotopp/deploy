@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import os
-import tempfile
+import errno
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -9,6 +8,7 @@ from pathlib import Path
 
 from .errors import FileContentError
 from .runtime import ExecutionContext, RunMode
+from .saved_files import replace_file
 
 
 def read_text(path: Path) -> str:
@@ -41,45 +41,45 @@ class FileSystem:
 
     def mkdir(self, path: Path) -> Path:
         target = self.context.stage_path(path)
-        if self.context.mode is RunMode.DRY_RUN:
-            return target
-        target.mkdir(parents=True, exist_ok=True)
+        if self.context.mode is not RunMode.DRY_RUN:
+            self._create_directory(target)
         return target
 
-    def write_text(self, path: Path, content: str) -> Path:
-        target = self.context.stage_path(path)
-        if self.context.mode is RunMode.DRY_RUN:
-            return target
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with naming(target):
-            target.write_text(content, encoding="utf-8")
-        return target
-
-    def replace_text(self, path: Path, content: str) -> Path:
+    def replace_text(self, path: Path, content: str, *, new_mode: int = 0o644) -> Path:
         """Write a whole file in one step, without following a symbolic link at `path`.
 
-        An existing file keeps its permissions. A new one is readable by everybody.
+        An existing file keeps its owner and permissions. A new one is readable by everybody,
+        unless `new_mode` says otherwise.
         """
         target = self.context.stage_path(path)
         if self.context.mode is RunMode.DRY_RUN:
             return target
-        target.parent.mkdir(parents=True, exist_ok=True)
-        exists = target.is_file() and not target.is_symlink()
-        mode = target.stat().st_mode & 0o777 if exists else 0o644
+        self._create_directory(target.parent)
         with naming(target, always=True):
-            self._replace(target, content, mode)
+            self._remember(target)
+            if target.exists() and not target.is_file():
+                raise FileExistsError(errno.EEXIST, "not a normal file", str(target))
+            mode, owner = new_mode, None
+            if target.is_file() and not target.is_symlink():
+                info = target.stat()
+                mode, owner = info.st_mode & 0o777, (info.st_uid, info.st_gid)
+            replace_file(target, content.encode("utf-8"), mode, owner)
         return target
 
-    def _replace(self, target: Path, content: str, mode: int) -> None:
-        fd, name = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
-        temporary = Path(name)
-        try:
-            with open(fd, "w", encoding="utf-8") as handle:
-                handle.write(content)
-                handle.flush()
-                os.fchmod(fd, mode)
-                os.fsync(fd)
-            temporary.replace(target)
-        except BaseException:
-            temporary.unlink(missing_ok=True)
-            raise
+    def remove(self, path: Path) -> Path:
+        """Remove a file. It is no error if there is none."""
+        target = self.context.stage_path(path)
+        if self.context.mode is not RunMode.DRY_RUN:
+            self._remember(target)
+            target.unlink(missing_ok=True)
+        return target
+
+    def _remember(self, target: Path) -> None:
+        if self.context.mode is RunMode.LIVE:
+            self.context.saved_files.remember(target)
+
+    def _create_directory(self, directory: Path) -> None:
+        missing = [path for path in (directory, *directory.parents) if not path.exists()]
+        directory.mkdir(parents=True, exist_ok=True)
+        for path in reversed(missing):
+            self.context.saved_files.remember_new_directory(path)
