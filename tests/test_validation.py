@@ -550,7 +550,7 @@ def test_delete_of_an_invalid_record_never_uses_a_bad_hostname(staged_host, caps
     assert any("Apache site file" in warning for warning in report["warnings"])
 
 
-def test_delete_of_an_invalid_record_keeps_another_projects_site(staged_host) -> None:
+def test_delete_of_an_invalid_record_keeps_another_site_online(staged_host) -> None:
     host = staged_host
     host.record("good", type="proxy", hostname="good.example.net", port=3000)
     host.record("bad", **{**STATIC, "hostname": "GOOD.example.net", "home": "/"})
@@ -559,7 +559,9 @@ def test_delete_of_an_invalid_record_keeps_another_projects_site(staged_host) ->
 
     assert host.run("delete", "bad") == 0
 
-    assert site_file.read_text(encoding="utf-8") == "keep"
+    # These are two files where the file system tells GOOD from good.
+    kept = host.staged(host.sites / "good.example.net.conf").read_text(encoding="utf-8")
+    assert "Use ProxyVHost good.example.net 3000" in kept
 
 
 def test_delete_of_malformed_json(staged_host) -> None:

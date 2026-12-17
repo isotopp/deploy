@@ -16,6 +16,48 @@ The token is still in `/etc/projects/<name>` and in the checkout. While Git runs
 
 `create`, `adopt` and `import` refuse such an address. [Private Repositories](04-site-types.md#private-repositories) explains what counts and what to do instead.
 
+## Names And Ports In Use
+
+A new site must not take anything from another one. `create` and `adopt` check this before they change anything, also with `--dry-run` and `--configtest`. The message names the owner and says what to do.
+
+| In use | `create`, `adopt` | `import` |
+|---|---|---|
+| project name, also of an invalid record | refuse | updates the project |
+| host name | refuse | refuses |
+| port of a `go` site on this server | refuse for `go` and `proxy` | refuses |
+| port of a `proxy` site on this server | refuse for `go`; allow for `proxy`, with a warning | the same |
+| account or home directory of another project | `create` refuses, `adopt` allows | allows |
+| service of another project | [refuse](#services-of-go-sites) | refuses |
+
+**Host names** are compared without regard to case. A host name is in use if it appears
+
+- in a project record, also in one that is [invalid](#invalid-records)
+- in the fragment of a `custom` project
+- in a `.conf` file in `/etc/httpd/conf.sites.d`, also one that you wrote by hand. `ServerName`, `ServerAlias` and the first value after `Use <Macro>` count, and so does the name of the file. Comments do not count. `deploy` does not look into files that are included from there, nor into `conf.d`.
+
+A wildcard such as `*.example.net` does not block `www.example.net`, but you get a warning. If both match, Apache serves the one whose file name comes first in the alphabet. The server's own name is free for a site.
+
+**Ports** count if the site runs on this server: for `go` sites, and for `proxy` sites whose upstream is a loopback address, `localhost` or the server's own name. `deploy` does not recognize other addresses of the server. Two `proxy` sites may use one port, because an application can have two names. For a second name of a `go` site, create a `redirect`.
+
+**A site file without a project** is never overwritten by `create` or `adopt`. Somebody wrote it by hand, or it was left behind. Look at it. If you do not need it, or want the new project to replace it, move it away first:
+
+```sh
+mv /etc/httpd/conf.sites.d/www.example.net.conf /root/
+```
+
+### If `create` Failed
+
+What to do depends on how far it came. Running `create` again tells you:
+
+- `user already exists`: it failed before the site was complete. If the message says that an earlier `create` probably left the account behind, remove the account with the command in the message. Then try again.
+- `project <name> exists already`: the site is complete, but Apache did not start. Correct the problem and run `deploy restart <name>`.
+
+### Sites That Clash Already
+
+Versions up to 1.0.5 did not check this, so two of your sites may share a host name, or two `go` sites a port. Both records keep working, but only one site can be reached. `restart`, `start`, `update` and `import` print a warning. If the host names are equal, they share one Apache file, and the site that you restarted last is served. Give one of them another host name or port, or delete it. `delete` makes sure that the other one is served.
+
+A backup copy of a record, such as `/etc/projects/wiki.bak`, does not count as a clash with `wiki`. Better keep copies elsewhere, because `deploy` treats every file there as a project.
+
 ## Show
 
 `show` displays a single project or the list of projects.
@@ -114,6 +156,10 @@ A file `./<name>.conf` beside any other project type is refused. Find out why it
 ### Existing projects
 
 An import cannot change the type of an existing project.
+
+An import cannot take a [host name or port](#names-and-ports-in-use) from another site. Importing an unchanged file again always works.
+
+If the import changes the host name, `deploy` removes the old Apache file and takes the old name out of the TLS configuration. If `deploy` created the account, a warning shows how to correct its comment, which `delete` compares.
 
 The fields `managed_user` and `managed_checkout` in the file are ignored. They decide whether `delete` may remove the account. A new project is never marked as managed. An existing project keeps its values, unless the import changes its account, home or directory. Then it is no longer managed, and a warning says so. `delete` leaves the accounts and their files alone, so remove them by hand if you do not need them.
 
@@ -338,7 +384,9 @@ For deploy-managed source-backed sites it may also:
 - archive the home directory to `/home/<user>.tgz`, **without the checkout**
 - remove the Unix user and the home directory, including the checkout
 
-This only happens when the project is marked as managing that user and the GECOS safety check matches.
+This only happens when the project is marked as managing that user and the GECOS safety check matches. If another project uses the same account or home, both are left alone, with a warning.
+
+If another project has the same host name, `delete` writes the Apache file of that project instead of removing the name. See [Sites That Clash Already](#sites-that-clash-already).
 
 Examples:
 
@@ -347,7 +395,7 @@ deploy delete snackbag
 deploy delete wiki
 ```
 
-If the record is [invalid](#invalid-records), `delete` removes the record and its fragment. It removes the Apache site file only if the record has a valid hostname that no other project uses. It does not touch the account, home directory or service, and says so in a warning.
+If the record is [invalid](#invalid-records), `delete` removes the record and its fragment. It removes the Apache site file only if the record has a valid hostname. If another project uses the same one, that project is served instead. It does not touch the account, home directory or service, and says so in a warning.
 
 For `go` sites, `delete` also removes the service and its `.before-confine` file, [if `deploy` wrote it](#services-of-go-sites).
 

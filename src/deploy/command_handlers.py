@@ -2,12 +2,19 @@ from __future__ import annotations
 
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .apache import render_site_config
 from .apache_bootstrap import run_bootstrap
 from .apache_state import write_apache_state, write_tls_state_excluding
+from .clashes import (
+    check_new_site,
+    existing_clash_warnings,
+    project_sharing_account,
+    release_site_file,
+    site_content,
+)
 from .command_common import CommonOptions, prepare_project_for_adopt, prepare_project_for_create
 from .credentials import hide_credentials
 from .errors import (
@@ -185,7 +192,11 @@ def create_project(project: DeployProject, options: CommonOptions) -> int:
     reporter = options.execution.reporter
     with reporter.step("prepare project for create") if reporter else _noop_context():
         project = prepare_project_for_create(project)
+        fragment: str | None = None
+        if isinstance(project, CustomProject) and options.config_file is not None:
+            fragment = options.config_file.read_text(encoding="utf-8")
     with reporter.step("preflight create") if reporter else _noop_context():
+        clash_warnings = check_new_site(project, options, "create", fragment=fragment)
         if isinstance(project, GoSiteProject):
             ensure_unit_can_be_written(project, options)
         ensure_fresh_source_backed_target(project, options)
@@ -194,12 +205,9 @@ def create_project(project: DeployProject, options: CommonOptions) -> int:
     store = ProjectStore(options.project_dir, context=options.execution)
     fragment_file: Path | None = None
     systemd_unit_file: Path | None = None
-    if isinstance(project, CustomProject) and options.config_file is not None:
+    if fragment is not None:
         with reporter.step("store custom fragment") if reporter else _noop_context():
-            fragment_file = store.save_fragment(
-                project.name,
-                options.config_file.read_text(encoding="utf-8"),
-            )
+            fragment_file = store.save_fragment(project.name, fragment)
     if isinstance(project, GoSiteProject):
         with reporter.step("build go binary") if reporter else _noop_context():
             _build_go_site_binary(project, options)
@@ -209,6 +217,7 @@ def create_project(project: DeployProject, options: CommonOptions) -> int:
             _enable_and_start_go_site_service(project, options)
     with reporter.step("write apache state") if reporter else _noop_context():
         written, warnings = write_apache_state(project, options=options, store=store)
+        warnings = [*clash_warnings, *warnings]
     with reporter.step("restart httpd") if reporter else _noop_context():
         restart_httpd(options)
     site_config = render_site_config(project, fragment_content=store.load_fragment(project.name))
@@ -249,6 +258,7 @@ def adopt_project(project: DeployProject, options: CommonOptions) -> int:
     with reporter.step("prepare project for adopt") if reporter else _noop_context():
         project = prepare_project_for_adopt(project)
     with reporter.step("preflight adopt") if reporter else _noop_context():
+        clash_warnings = check_new_site(project, options, "adopt")
         ensure_adoptable_source_backed_target(project, options)
         unit_warnings: list[str] = []
         if isinstance(project, GoSiteProject):
@@ -258,7 +268,7 @@ def adopt_project(project: DeployProject, options: CommonOptions) -> int:
     store = ProjectStore(options.project_dir, context=options.execution)
     with reporter.step("write apache state") if reporter else _noop_context():
         written, warnings = write_apache_state(project, options=options, store=store)
-        warnings = [*unit_warnings, *warnings]
+        warnings = [*clash_warnings, *unit_warnings, *warnings]
     with reporter.step("restart httpd") if reporter else _noop_context():
         restart_httpd(options)
     site_config = render_site_config(project, fragment_content=store.load_fragment(project.name))
@@ -300,6 +310,7 @@ def restart_project(name: str, options: CommonOptions, *, confine: bool = False)
     new_limits = plan_confinement(project, options) if confine else None
     with reporter.step("write apache state") if reporter else _noop_context():
         written, warnings = write_apache_state(project, options=options, store=store)
+        warnings = [*existing_clash_warnings(project, options), *warnings]
     if isinstance(project, GoSiteProject):
         with reporter.step("restart go service") if reporter else _noop_context():
             if new_limits is not None:
@@ -346,6 +357,7 @@ def start_project(name: str, options: CommonOptions) -> int:
             ensure_unit_can_be_controlled(project, options, "start")
     with reporter.step("write apache state") if reporter else _noop_context():
         written, warnings = write_apache_state(project, options=options, store=store)
+        warnings = [*existing_clash_warnings(project, options), *warnings]
     if isinstance(project, GoSiteProject):
         with reporter.step("start go service") if reporter else _noop_context():
             runner = CommandRunner(options.execution)
@@ -476,26 +488,33 @@ def _delete_invalid_project(
     """Remove a record that failed validation without trusting what it says.
 
     Only the Apache site file is removed besides the record, and only if the hostname is valid
-    and no other project uses it. The record's account, home and service are left alone.
+    and no other project is served from it. The record's account, home and service are left alone.
     """
     reporter = options.execution.reporter
     warnings = [
         f"project record {name} is invalid ({error}): its account, home directory and service, "
         "if any, were not touched; check them manually"
     ]
-    site_file = _invalid_project_site_file(name, store, options)
-    if site_file is None:
+    hostname = _invalid_project_hostname(name, store)
+    site_file: Path | None = None
+    if hostname is None:
         warnings.append(
-            "Apache site file not removed, because the record has no usable hostname of its own; "
+            "Apache site file not removed, because the record has no usable hostname; "
             f"check {options.apache_sites_dir} manually"
         )
     with reporter.step("delete project metadata") if reporter else _noop_context():
         project_file = store.delete(name)
         fragment_file = store.delete_fragment(name)
-        if site_file is not None and options.execution.mode is not RunMode.DRY_RUN:
-            site_file.unlink(missing_ok=True)
+        if hostname is not None:
+            site_file, site_warnings = release_site_file(name, hostname, options)
+            warnings.extend(site_warnings)
     with reporter.step("rewrite tls state") if reporter else _noop_context():
-        tls_file, tls_warnings = write_tls_state_excluding(options, store, excluded_names={name})
+        tls_file, tls_warnings = write_tls_state_excluding(
+            options,
+            store,
+            excluded_names={name},
+            removed_hostname=hostname if site_file is not None else None,
+        )
     warnings.extend(tls_warnings)
     with reporter.step("restart httpd") if reporter else _noop_context():
         warnings.extend(restart_httpd(options, force=force))
@@ -513,19 +532,25 @@ def _delete_invalid_project(
     return 0
 
 
-def _invalid_project_site_file(
-    name: str, store: ProjectStore, options: CommonOptions
-) -> Path | None:
+def _invalid_project_hostname(name: str, store: ProjectStore) -> str | None:
     try:
         hostname = store.load_record(name).get("hostname")
     except ProjectValidationError:
         return None
     if not isinstance(hostname, str) or not is_hostname(hostname):
         return None
-    others, _ = store.load_supported_projects(excluded_names={name})
-    if any(project.hostname.lower() == hostname.lower() for project in others):
-        return None
-    return options.execution.stage_path(options.apache_sites_dir / f"{hostname}.conf")
+    return hostname
+
+
+def _purge_account(
+    project: DeployProject, other_user: str | None, options: CommonOptions, *, force: bool = False
+) -> tuple[Path | None, list[str]]:
+    if other_user is not None:
+        return None, [
+            f"the account and home directory of {project.name} were left alone, because project "
+            f"{other_user} uses them too"
+        ]
+    return purge_source_backed_project(project, options, force=force)
 
 
 def delete_project(name: str, options: CommonOptions, *, force: bool = False) -> int:
@@ -546,6 +571,8 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
         return _delete_invalid_project(name, exc, store, options, force=force)
     # While the record is still there: it helps to recognize the unit.
     unit = inspect_service_unit(project, options) if isinstance(project, GoSiteProject) else None
+    content = site_content(project, options)
+    account_user = project_sharing_account(project, options)
     # First, so that the project can still be found by name if this fails.
     with reporter.step("remove old git safe directories") if reporter else _noop_context():
         safe_directory_warnings = remove_old_safe_directories(project, options, force=force)
@@ -553,30 +580,36 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
         deleted_project_file = store.delete(name)
         deleted_fragment_file = store.delete_fragment(name)
     deleted_systemd_unit_file: Path | None = None
-    deleted_site_file = options.execution.stage_path(
-        options.apache_sites_dir / f"{project.hostname}.conf"
-    )
     with reporter.step("delete apache site file") if reporter else _noop_context():
-        if options.execution.mode is not RunMode.DRY_RUN:
-            deleted_site_file.unlink(missing_ok=True)
+        deleted_site_file, site_warnings = release_site_file(
+            name, project.hostname, options, content=content
+        )
     with reporter.step("rewrite tls state") if reporter else _noop_context():
-        tls_file, warnings = write_tls_state_excluding(options, store, excluded_names={name})
+        tls_file, warnings = write_tls_state_excluding(
+            options,
+            store,
+            excluded_names={name},
+            removed_hostname=project.hostname if deleted_site_file is not None else None,
+        )
+        warnings = [*site_warnings, *warnings]
         warnings.extend(safe_directory_warnings)
     service_warnings: list[str] = []
     if isinstance(project, GoSiteProject) and unit is not None:
         with reporter.step("delete go service") if reporter else _noop_context():
+            # Only an account that is about to be removed needs a service of the operator stopped.
             deleted_systemd_unit_file, service_warnings = _delete_go_site_service(
-                project, unit, options, force=force
+                replace(project, managed_user=project.managed_user and account_user is None),
+                unit,
+                options,
+                force=force,
             )
         warnings.extend(service_warnings)
     if force:
         with reporter.step("forced restart httpd") if reporter else _noop_context():
             warnings.extend(restart_httpd(options, force=True))
         with reporter.step("forced purge source-backed project") if reporter else _noop_context():
-            backup_archive, purge_warnings = purge_source_backed_project(
-                project,
-                options,
-                force=True,
+            backup_archive, purge_warnings = _purge_account(
+                project, account_user, options, force=True
             )
             warnings.extend(purge_warnings)
     else:
@@ -584,7 +617,7 @@ def delete_project(name: str, options: CommonOptions, *, force: bool = False) ->
             restart_httpd(options)
         with reporter.step("purge source-backed project") if reporter else _noop_context():
             try:
-                backup_archive, purge_warnings = purge_source_backed_project(project, options)
+                backup_archive, purge_warnings = _purge_account(project, account_user, options)
             except CommandExecutionError as exc:
                 # A service that is still running can be the cause.
                 raise CommandExecutionError("; ".join([str(exc), *service_warnings])) from exc
@@ -633,6 +666,8 @@ def update_project(name: str, options: CommonOptions) -> int:
     if isinstance(project, GoSiteProject):
         with reporter.step("check go service") if reporter else _noop_context():
             ensure_unit_can_be_controlled(project, options, "update")
+    for warning in existing_clash_warnings(project, options):
+        print(f"warning: {warning}", file=sys.stderr)
     with reporter.step("build update plan") if reporter else _noop_context():
         plan = build_update_plan(project, bundle=bundle)
     if source_backed:

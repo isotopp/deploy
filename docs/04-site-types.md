@@ -19,6 +19,8 @@ This page describes the supported project types and their expected fields.
 | `--binary-name` | A file in the checkout, such as `wiki` or `bin/wiki`. |
 | `--service-name` | Letters, digits, `.`, `_`, `@` and `-`, at most 128. Starts with a letter, digit or `_`. Leave out `.service`. `create` refuses names that are [already in use](03-site-lifecycle.md#services-of-go-sites). |
 
+Project names, host names and local ports must also be [free](03-site-lifecycle.md#names-and-ports-in-use).
+
 In `--home`, `--project-dir-name` and `--binary-name`, each part of the path consists of letters, digits, `.`, `_`, `+` and `-`, and starts with a letter, digit or `_`. This excludes `..` and hidden directories such as `.ssh`.
 
 ### Private Repositories

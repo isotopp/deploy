@@ -33,6 +33,7 @@ from .source_bundle import (
     require_source_branch,
     source_bundle,
 )
+from .systemd import go_site_service_unit_name
 
 MANAGED_USER_GECOS_PREFIX = "Website owner "
 # Fail instead of waiting for a user name or password.
@@ -58,17 +59,38 @@ def ensure_fresh_source_backed_target(project: DeployProject, options: CommonOpt
     home_path = Path(project.home)
     checkout_path = home_path / project.project_dir
 
+    # No project uses the account: that was checked before.
     try:
-        pwd.getpwnam(project.username)
+        user_record = pwd.getpwnam(project.username)
     except KeyError:
         pass
     else:
-        raise CreatePreflightError(f"user already exists: {project.username}")
+        advice = _existing_user_advice(project, user_record)
+        raise CreatePreflightError(
+            f"user already exists: {project.username}. {advice} Nothing was changed."
+        )
 
     if home_path.exists():
-        raise CreatePreflightError(f"home already exists: {home_path}")
+        raise CreatePreflightError(
+            f"home already exists: {home_path}. Look at what is in it. Then move it away, or "
+            "choose another directory with --home. Nothing was changed."
+        )
     if checkout_path.exists():
         raise CreatePreflightError(f"checkout already exists: {checkout_path}")
+
+
+def _existing_user_advice(project: SourceBackedProject, user: pwd.struct_passwd) -> str:
+    if user.pw_gecos != managed_user_gecos(project.hostname):
+        return "Choose another --username, or use 'deploy adopt' for a site that exists already."
+    stop = ""
+    if isinstance(project, GoSiteProject):
+        # userdel refuses while a process of the account runs.
+        stop = f"systemctl disable --now {go_site_service_unit_name(project)}; "
+    return (
+        "An earlier create of this site probably failed and left it behind. If so, run "
+        f"'{stop}userdel -r {project.username}', which removes it with its home directory, "
+        "and try again."
+    )
 
 
 def ensure_adoptable_source_backed_target(project: DeployProject, options: CommonOptions) -> None:

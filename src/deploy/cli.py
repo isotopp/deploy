@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .apache import render_site_config
 from .apache_state import write_apache_state
+from .clashes import check_changed_site
 from .command_common import CommonOptions
 from .command_handlers import (
     adopt_project,
@@ -582,6 +583,9 @@ def import_project(
             imported_project, existing_project, options
         )
         fragment_content = read_fragment(import_fragment_path, imported_project)
+        clash_warnings = check_changed_site(
+            imported_project, existing_project, options, fragment=fragment_content
+        )
     if fragment_content is not None:
         with reporter.step("confirm fragment") if reporter else _noop_context():
             if not confirm_fragment(
@@ -604,8 +608,9 @@ def import_project(
             imported_project,
             options=options,
             store=import_store,
+            previous=existing_project,
         )
-        warnings = [*import_warnings, *warnings]
+        warnings = [*import_warnings, *clash_warnings, *warnings]
     with reporter.step("restart httpd") if reporter else _noop_context():
         restart_httpd(options)
     site_config = render_site_config(imported_project, fragment_content=fragment_content)
