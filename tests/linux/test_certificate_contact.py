@@ -8,10 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from deploy.apache_bootstrap import run_bootstrap
-from deploy.runtime import ExecutionContext, RunMode
-from deploy.settings import DeploySettings
-
 # The `apache` fixture gives this address.
 ADMIN_EMAIL = "operator@deploy-tests.arpa"
 HTTPD_CONF = Path("/etc/httpd/conf/httpd.conf")
@@ -58,16 +54,9 @@ def test_certificates_use_the_operators_address_on_an_upgraded_server(deploy_cli
 
 
 @pytest.mark.usefixtures("apache")
-def test_apache_accepts_the_complete_baseline() -> None:
-    # The command line would look up the external address, which needs a network.
-    run_bootstrap(
-        settings=DeploySettings(),
-        context=ExecutionContext(mode=RunMode.LIVE),
-        mode_all=True,
-        mode_ip_only=False,
-        admin_email=ADMIN_EMAIL,
-        external_ip="192.0.2.1",
-    )
+def test_apache_accepts_the_complete_baseline(deploy_cli) -> None:
+    result = deploy_cli("bootstrap-apache", "--all")
+    assert result.returncode == 0, result.stderr
 
     check_configuration()
     text = HTTPD_CONF.read_text(encoding="utf-8")

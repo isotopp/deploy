@@ -262,25 +262,27 @@ def build_parser() -> argparse.ArgumentParser:
         "bootstrap-apache",
         help="manage the shared apache baseline",
     )
-    bootstrap_mode_group = bootstrap_parser.add_mutually_exclusive_group()
-    bootstrap_mode_group.add_argument(
+    bootstrap_parser.add_argument(
         "--all",
         action="store_true",
         dest="bootstrap_all",
         help="replace the managed apache baseline after rotating /etc/httpd to /etc/httpd.bak",
     )
-    bootstrap_mode_group.add_argument(
+    bootstrap_parser.add_argument(
         "--ip",
         action="store_true",
-        dest="bootstrap_ip_only",
-        help="only refresh the server-status/server-info IP restriction lines",
+        dest="look_up_ip",
+        help="look up the external address of this server and let it see /server-status; "
+        "without --all, change nothing else",
     )
     bootstrap_parser.add_argument(
         "--additional-ip",
         action="append",
         default=[],
         dest="additional_ips",
-        help="additional IP address to include in the status/info ACLs; may be repeated",
+        metavar="ADDRESS",
+        help="IP address or network that may see /server-status, besides this server; may be "
+        "repeated. The new list replaces the old one",
     )
     bootstrap_parser.add_argument(
         "--admin-email",
@@ -758,8 +760,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "bootstrap-apache":
         result = bootstrap_apache(
             args.bootstrap_all,
-            args.bootstrap_ip_only,
+            args.look_up_ip and not args.bootstrap_all,
             options,
+            look_up_ip=args.look_up_ip,
             additional_ips=args.additional_ips,
             admin_email=args.admin_email,
         )

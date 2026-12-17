@@ -762,6 +762,7 @@ def bootstrap_apache(
     mode_ip_only: bool,
     options: CommonOptions,
     *,
+    look_up_ip: bool,
     additional_ips: list[str],
     admin_email: str | None,
 ) -> int:
@@ -772,6 +773,7 @@ def bootstrap_apache(
             mode_all=mode_all,
             mode_ip_only=mode_ip_only,
             admin_email=admin_email,
+            look_up_ip=look_up_ip,
             additional_ips=additional_ips,
         )
     except (ProjectValidationError, SettingsError) as exc:
@@ -791,7 +793,7 @@ def bootstrap_apache(
                     "mode": options.execution.mode.value,
                     "all": mode_all,
                     "ip_only": mode_ip_only,
-                    "additional_ips": additional_ips,
+                    "additional_ips": result.additional_ips,
                     "written": result.written,
                     "external_ip": result.external_ip,
                     "admin_email": result.admin_email,
@@ -806,8 +808,8 @@ def bootstrap_apache(
     print(f"bootstrap_all: {mode_all}")
     print(f"bootstrap_ip_only: {mode_ip_only}")
     print(f"admin_email: {result.admin_email}")
-    if additional_ips:
-        print(f"additional_ips: {', '.join(additional_ips)}")
+    if result.additional_ips:
+        print(f"additional_ips: {', '.join(result.additional_ips)}")
     if result.external_ip is not None:
         print(f"external_ip: {result.external_ip}")
     for label, path in result.written.items():

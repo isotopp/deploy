@@ -69,7 +69,10 @@ def host(tmp_path, monkeypatch) -> Host:
     )
     paths.httpd_conf.parent.mkdir(parents=True)
     paths.httpd_conf.write_text(
-        "ServerAdmin root@localhost\nIncludeOptional conf.sites.d/*.conf\n", encoding="utf-8"
+        "ServerAdmin root@localhost\n"
+        'Define server-status-addresses "127.0.0.1 ::1"\n'
+        "IncludeOptional conf.sites.d/*.conf\n",
+        encoding="utf-8",
     )
     monkeypatch.setattr(
         "deploy.command_handlers.DeploySettings", lambda: DeploySettings(paths=paths)
