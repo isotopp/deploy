@@ -7,7 +7,7 @@ What each version of `deploy` changes for you. The newest version comes first.
 server. [Upgrading From 1.0.5 Or Earlier](docs/06-upgrading-from-1.0.5.md), called "the
 upgrade guide" here, explains them.
 
-## 2.0.0 (not released yet)
+## 2.0.0 (2026-12-18)
 
 This version protects your sites from each other and from mistakes. It is a new major
 version, because `bootstrap-apache` needs a new option and some scripts must change.
